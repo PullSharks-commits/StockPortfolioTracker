@@ -83,6 +83,7 @@ flowchart LR
 | `server-legal.ts` | Public `/privacy` and `/data-deletion` pages |
 | `server-data.ts` | Authenticated per-user data API over Postgres (`/api/data/*`) |
 | `server-bot.ts` | Owner-only proxy to the TradingBot dashboard (`/api/bot/*`) |
+| `server-portfolio-api.ts` | Read-only `GET /api/v1/portfolio` for scripts, behind its own API token (`PORTFOLIO_API_TOKEN`) |
 | `server-broker-sync.ts` | Owner-only "Sync with broker" for the Global tab (`/api/broker-sync/*`): reads Schwab (Truthifi MCP, OAuth tokens in `.truthifi-oauth.json`), IBKR and Webull (`TradingBot/broker_holdings.py`), diffs with `src/lib/brokerSync.ts`, applies approved rows as adjustment transactions |
 | `server-fundamentals.ts` | SEC EDGAR company financials, normalised and cached (`/api/fundamentals/:ticker`) |
 | `server-segments.ts` | Segment / product / geography revenue from filings' XBRL (`/api/company-segments/:ticker`) |
@@ -116,7 +117,8 @@ shows Neon's name).
   Bearer` to every request to `/api` (including plain `fetch` calls); the price
   WebSocket passes it as `?token=`.
 - **Server:** every `/api` route requires a valid JWT except `/api/health`, company
-  logos and the earnings `.ics` feed. `server-auth.ts` verifies it against
+  logos, the earnings `.ics` feed, Truthifi's OAuth callback and the read-only
+  portfolio API (below). `server-auth.ts` verifies it against
   `${NEON_AUTH_BASE_URL}/.well-known/jwks.json` and exposes `{ id, email,
   emailVerified }` via `authedUser(req)`.
 - **Owner** (`BOT_OWNER_EMAIL`, verified): the Trading Bot tab, the Thesis Tracker,
@@ -129,6 +131,12 @@ shows Neon's name).
   `/api/data` imports, 20 MB for AI statement extraction). The server listens on
   127.0.0.1 only (set `HOST` to change) and trusts `X-Forwarded-For` from that
   local hop, i.e. Tailscale.
+- **Portfolio API** (`server-portfolio-api.ts`): `GET /api/v1/portfolio`
+  (optionally `?tab=global|australia|bot`) with `Authorization: Bearer
+  $PORTFOLIO_API_TOKEN` returns the owner's holdings on every tab, valued at
+  live Yahoo prices, with per-tab and combined totals in USD and AUD; the bot tab
+  comes from the bot dashboard. Read-only, cached 30 s, 503 when the token is
+  unset. For scripts that can't do the Neon Auth sign-in.
 - **Leaving:** Settings → Account → Delete my account removes every row for the
   user and their Neon Auth user (`DELETE /api/me`); `/privacy` and
   `/data-deletion` are public pages.
