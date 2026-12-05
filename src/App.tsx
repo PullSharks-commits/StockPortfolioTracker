@@ -94,6 +94,22 @@ import { calculateGroupFearGreed } from './lib/fearGreed';
 const estimatedFxCurrencies = new Set<string>();
 const FX_SYMBOLS = ['AUD=X', 'INR=X', 'EUR=X', 'GBP=X', 'CAD=X', 'SGD=X'];
 
+const DEFAULT_TAB_SETTINGS: Record<string, { benchmark: string, riskProfile: string, targetReturn: number, currency: string }> = {
+  global: { benchmark: 'SPY', riskProfile: 'moderate', targetReturn: 8, currency: 'USD' },
+  australia: { benchmark: '^AXJO', riskProfile: 'moderate', targetReturn: 7, currency: 'AUD' },
+  crypto: { benchmark: 'BTC-USD', riskProfile: 'aggressive', targetReturn: 15, currency: 'USD' },
+  bot: { benchmark: 'SPY', riskProfile: 'aggressive', targetReturn: 10, currency: 'USD' },
+};
+
+// Yahoo symbols per tab: ASX listings take ".AX" (BHP -> BHP.AX), coins are quoted
+// against the dollar (BTC -> BTC-USD). Symbols that already carry a suffix are kept.
+function normalizeTicker(tab: string, ticker: string): string {
+  if (ticker === 'CASH') return ticker;
+  if (tab === 'australia' && !ticker.includes('.')) return `${ticker}.AX`;
+  if (tab === 'crypto' && !ticker.includes('-')) return `${ticker}-USD`;
+  return ticker;
+}
+
 const getExchangeRate = (fromCurrency: string, toCurrency: string, quotes: any) => {
   if (fromCurrency === toCurrency) return 1;
   
@@ -180,7 +196,7 @@ interface Holding {
   avg_price: number;
   avgPriceCurrency?: string;
   userId: string;
-  portfolioType?: 'global' | 'australia' | 'bot';
+  portfolioType?: 'global' | 'australia' | 'bot' | 'crypto';
   updatedAt?: any;
   order?: number;
   brokers?: Brokers | null;
@@ -1736,7 +1752,7 @@ const SettingsModal = ({
           {activeModalTab === 'portfolios' && (
             <section className="space-y-8">
               <div className="space-y-6">
-                {['global', 'australia', 'bot'].map((tab) => (
+                {['global', 'australia', 'crypto', 'bot'].map((tab) => (
                   <div key={tab} className={cn(
                     "p-6 rounded-2xl border transition-all",
                     activeTab === tab 
@@ -1921,7 +1937,7 @@ export default function App() {
   // unavailable (not the owner, or no tracker on this machine).
   const [thesisTracker, setThesisTracker] = useState<TrackerSnapshot | null>(null);
   const [thesisPanelTicker, setThesisPanelTicker] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'global' | 'australia' | 'bot'>('global');
+  const [activeTab, setActiveTab] = useState<'global' | 'australia' | 'bot' | 'crypto'>('global');
   
   const holdings = useMemo(() => {
     return allHoldings.filter(h => (h.portfolioType || 'global') === activeTab);
@@ -2331,11 +2347,7 @@ export default function App() {
   }, [columnOrder, hiddenColumns, fitColumns, holdingsTableWidth, tableGrouping]);
 
   // Settings state
-  const [tabSettings, setTabSettings] = useState<Record<string, { benchmark: string, riskProfile: string, targetReturn: number, currency: string }>>({
-    global: { benchmark: 'SPY', riskProfile: 'moderate', targetReturn: 8, currency: 'USD' },
-    australia: { benchmark: '^AXJO', riskProfile: 'moderate', targetReturn: 7, currency: 'AUD' },
-    bot: { benchmark: 'SPY', riskProfile: 'aggressive', targetReturn: 10, currency: 'USD' },
-  });
+  const [tabSettings, setTabSettings] = useState<Record<string, { benchmark: string, riskProfile: string, targetReturn: number, currency: string }>>(DEFAULT_TAB_SETTINGS);
   const [userSettings, setUserSettings] = useState<{ 
     displayName: string; 
     avatarUrl: string; 
@@ -2517,8 +2529,8 @@ export default function App() {
         if (data.tabs) {
           const loadedTabs = { ...data.tabs };
           delete loadedTabs.india;
-          delete loadedTabs.crypto;
-          setTabSettings(loadedTabs);
+          // Tabs added after the settings were saved (crypto) start from their defaults.
+          setTabSettings({ ...DEFAULT_TAB_SETTINGS, ...loadedTabs });
         }
         setHiddenCalendarEvents(data.hiddenCalendarEvents || []);
         setThemeOverrides(data.themeOverrides || {});
@@ -2559,11 +2571,7 @@ export default function App() {
       } else {
         // Initialize default settings in Firestore
         setDoc(doc(db, 'settings', user.uid), {
-          tabs: {
-            global: { benchmark: 'SPY', riskProfile: 'moderate', targetReturn: 8, currency: 'USD' },
-            australia: { benchmark: '^AXJO', riskProfile: 'moderate', targetReturn: 7, currency: 'AUD' },
-            bot: { benchmark: 'SPY', riskProfile: 'aggressive', targetReturn: 10, currency: 'USD' }
-          },
+          tabs: DEFAULT_TAB_SETTINGS,
           hiddenCalendarEvents: [],
           user: {
             displayName: user.displayName || user.email?.split('@')[0] || 'Investor',
@@ -3232,7 +3240,7 @@ export default function App() {
 
         // Group transactions by portfolio tab and ticker. Rows without a portfolio go to
         // the active tab; rows for tabs this app doesn't have are skipped.
-        const knownTabs = ['global', 'australia'] as const;
+        const knownTabs = ['global', 'australia', 'crypto'] as const;
         type Tab = typeof knownTabs[number];
         const groups = new Map<string, { tab: Tab; ticker: string; txs: any[] }>();
         const skippedPortfolios: Record<string, number> = {};
@@ -3482,7 +3490,8 @@ export default function App() {
     const allBenchmarks = [
       tabSettings['global']?.benchmark || 'SPY',
       tabSettings['australia']?.benchmark || '^AXJO',
-      tabSettings['bot']?.benchmark || 'SPY'
+      tabSettings['bot']?.benchmark || 'SPY',
+      tabSettings['crypto']?.benchmark || 'BTC-USD'
     ];
     const sectorEtfs = [
       'XLK', 'XLV', 'XLF', 'XLY', 'XLI', 'XLC', 'XLP', 'XLE', 'XLRE', 'XLU', 'XLB'
@@ -4005,7 +4014,8 @@ export default function App() {
     const allBenchmarks = [
       tabSettings['global']?.benchmark || 'SPY',
       tabSettings['australia']?.benchmark || '^AXJO',
-      tabSettings['bot']?.benchmark || 'SPY'
+      tabSettings['bot']?.benchmark || 'SPY',
+      tabSettings['crypto']?.benchmark || 'BTC-USD'
     ];
     // Every tab's holdings (the combined cards use them all), plus the exchange rates that
     // convert them into each tab's and the combined totals. The server replaces this
@@ -4028,9 +4038,7 @@ export default function App() {
   const handleAddStock = async (e: React.FormEvent) => {
     e.preventDefault();
     let rawTicker = ticker.trim().toUpperCase();
-    if (activeTab === 'australia' && !rawTicker.includes('.') && rawTicker !== 'CASH') {
-      rawTicker = `${rawTicker}.AX`;
-    }
+    rawTicker = normalizeTicker(activeTab, rawTicker);
     const finalTicker = rawTicker;
     const isCash = finalTicker === 'CASH';
     
@@ -4187,9 +4195,7 @@ export default function App() {
   const handleAddToWatchlist = async (tickerSymbol: string) => {
     if (!tickerSymbol || !user) return;
     let formattedTicker = tickerSymbol.trim().toUpperCase();
-    if (activeTab === 'australia' && !formattedTicker.includes('.') && formattedTicker !== 'CASH') {
-      formattedTicker = `${formattedTicker}.AX`;
-    }
+    formattedTicker = normalizeTicker(activeTab, formattedTicker);
 
     // Check if it already exists as an active holding or watchlist holding in the current tab
     const existingHolding = allHoldings.find(
@@ -5318,9 +5324,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
       let finalTicker = (holding.ticker || '').toUpperCase().trim();
 
       // For Australian stocks, append .AX suffix if missing
-      if (activeTab === 'australia' && !finalTicker.includes('.') && finalTicker !== 'CASH') {
-        finalTicker = `${finalTicker}.AX`;
-      }
+      finalTicker = normalizeTicker(activeTab, finalTicker);
 
       const holdingShares = Number(holding.shares);
       const holdingAvgPrice = Number(holding.avg_price);
@@ -5597,7 +5601,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
   // benchmark for the "Own markets" blend.
   const combinedPerfHoldings = useMemo<PerfHolding[]>(() => allHoldings.map(h => {
     const tab = h.portfolioType || 'global';
-    const bench = tabSettings[tab]?.benchmark || (tab === 'australia' ? '^AXJO' : '^GSPC');
+    const bench = tabSettings[tab]?.benchmark || (tab === 'australia' ? '^AXJO' : tab === 'crypto' ? 'BTC-USD' : '^GSPC');
     return { ...h, tradeCurrency: tabSettings[tab]?.currency || (tab === 'australia' ? 'AUD' : 'USD'), benchmark: bench === 'SPY' ? '^GSPC' : bench };
   }), [allHoldings, tabSettings]);
   const combinedPerf = usePerformanceData({
@@ -6095,6 +6099,14 @@ Use professional Markdown formatting with clear headings and bullet points.`;
   }
 
   const getMarketStatus = (tabId: string) => {
+    if (tabId === 'crypto') {
+      return (
+        <div className="flex items-center gap-1.5 py-0.5 bg-emerald-50 text-emerald-700 rounded-full text-[10px] font-bold border px-1.5 sm:px-2 border-emerald-100 ml-2">
+          <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="hidden sm:inline">24/7</span>
+        </div>
+      );
+    }
     // Check the benchmark ticker's market state as a proxy for the general market
     const tabBenchmark = tabSettings[tabId]?.benchmark || (tabId === 'australia' ? '^AXJO' : 'SPY');
     const benchmarkQuote = quotes[tabBenchmark] as any;
@@ -6936,6 +6948,13 @@ Use professional Markdown formatting with clear headings and bullet points.`;
               <span className="hidden sm:inline">Australia Investment</span>
               {getMarketStatus('australia')}
             </button>
+            <button
+              onClick={() => setActiveTab('crypto')}
+              className={`py-3 text-sm font-medium border-b-2 transition-colors flex items-center ${activeTab === 'crypto' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-700 hover:border-zinc-300'}`}
+            >
+              Crypto
+              {getMarketStatus('crypto')}
+            </button>
             {isOwnerUser && <button
               onClick={() => setActiveTab('bot')}
               className={`py-3 text-sm font-medium border-b-2 transition-colors flex items-center ${activeTab === 'bot' ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-700 hover:border-zinc-300'}`}
@@ -7100,6 +7119,15 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                   </button>
                 ))}
               </div>
+            )}
+            {activeTab === 'crypto' && isOwnerUser && (
+              <button
+                onClick={() => setBrokerSyncOpen('Webull')}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-900 rounded-lg font-medium transition-colors shadow-sm whitespace-nowrap text-sm dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                title="Compare this tab with your Webull crypto and apply the differences"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Sync Webull
+              </button>
             )}
             <button
               onClick={() => setShowResetConfirm(true)}
@@ -8734,7 +8762,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
 
       <Toaster position="top-right" richColors />
       <ConfirmDialogHost />
-      {brokerSyncOpen && <BrokerSyncModal broker={brokerSyncOpen} onClose={() => setBrokerSyncOpen(null)} />}
+      {brokerSyncOpen && <BrokerSyncModal broker={brokerSyncOpen} tab={activeTab === 'crypto' ? 'crypto' : 'global'} onClose={() => setBrokerSyncOpen(null)} />}
       {fxWarning.length > 0 && (
         <div
           role="status"
@@ -9327,7 +9355,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
             
             <div className="p-6 space-y-4">
               <p className="text-zinc-600">
-                Are you sure you want to completely reset the <strong>{activeTab === 'global' ? 'Global Portfolio' : 'Australia Investment'}</strong>?
+                Are you sure you want to completely reset the <strong>{activeTab === 'global' ? 'Global Portfolio' : activeTab === 'crypto' ? 'Crypto' : 'Australia Investment'}</strong>?
               </p>
               <p className="text-sm text-rose-600 font-medium bg-rose-50 p-3 rounded-lg border border-rose-100">
                 This action cannot be undone. All holdings and associated transactions in this tab will be permanently deleted.

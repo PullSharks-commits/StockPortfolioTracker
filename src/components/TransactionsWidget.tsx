@@ -52,7 +52,7 @@ interface Holding {
   avg_price: number;
   avgPriceCurrency?: string;
   userId: string;
-  portfolioType?: 'global' | 'australia' | 'bot';
+  portfolioType?: 'global' | 'australia' | 'bot' | 'crypto';
 }
 
 interface TransactionsWidgetProps {
@@ -82,7 +82,7 @@ export default function TransactionsWidget({
   const [price, setPrice] = useState('');
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [txType, setTxType] = useState<'buy' | 'sell'>('buy');
-  const [portfolioType, setPortfolioType] = useState<'global' | 'australia'>('global');
+  const [portfolioType, setPortfolioType] = useState<'global' | 'australia' | 'crypto'>('global');
   const [formCurrency, setFormCurrency] = useState('USD');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -331,6 +331,9 @@ export default function TransactionsWidget({
       // Automatic suffixes for index types
       if (portfolioType === 'australia' && !inputTicker.includes('.') && inputTicker !== 'CASH') {
         inputTicker = `${inputTicker}.AX`;
+      }
+      if (portfolioType === 'crypto' && !inputTicker.includes('-') && inputTicker !== 'CASH') {
+        inputTicker = `${inputTicker}-USD`;
       }
 
       const finalTicker = inputTicker;
@@ -662,6 +665,7 @@ export default function TransactionsWidget({
               >
                 <option value="global">Global Portfolio (USD)</option>
                 <option value="australia">Australia Portfolio (AUD)</option>
+                <option value="crypto">Crypto (USD)</option>
               </select>
             </div>
 
@@ -807,6 +811,7 @@ export default function TransactionsWidget({
             <option value="all">All Combined</option>
             <option value="global">Global Segment</option>
             <option value="australia">Australia Segment</option>
+            <option value="crypto">Crypto Segment</option>
           </select>
         </div>
       </div>
@@ -885,6 +890,7 @@ export default function TransactionsWidget({
                   <td className="px-6 py-3.5">
                     <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                       tx.portfolio === 'australia' ? 'bg-blue-50 text-blue-700 border border-blue-100' :
+                      tx.portfolio === 'crypto' ? 'bg-amber-50 text-amber-700 border border-amber-100' :
                       'bg-slate-50 text-slate-700 border border-slate-100'
                     }`}>
                       {tx.portfolio}

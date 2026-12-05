@@ -24,6 +24,7 @@ type Yahoo = { quote: (symbols: any, q?: any, o?: any) => Promise<any> };
 const TABS = [
   { id: 'global', label: 'Global Portfolio', cashCurrency: 'USD' },
   { id: 'australia', label: 'Australia Investment', cashCurrency: 'AUD' },
+  { id: 'crypto', label: 'Crypto', cashCurrency: 'USD' },
   { id: 'bot', label: 'Trading Bot', cashCurrency: 'USD' },
 ] as const;
 const CACHE_MS = 30_000;
@@ -61,7 +62,7 @@ export function registerPortfolioApiRoutes(app: Express, deps: {
   async function loadRows(userId: string): Promise<{ rows: Row[]; botError: string | null }> {
     const { rows } = await pool.query(
       `SELECT portfolio_type, ticker, shares, avg_price, avg_price_currency, brokers
-         FROM holdings WHERE user_id = $1 AND shares <> 0 AND portfolio_type IN ('global', 'australia')
+         FROM holdings WHERE user_id = $1 AND shares <> 0 AND portfolio_type IN ('global', 'australia', 'crypto')
         ORDER BY portfolio_type, sort_order NULLS LAST, ticker`, [userId]);
     const out: Row[] = rows.map((r: any) => ({
       tab: r.portfolio_type, ticker: String(r.ticker).toUpperCase(), shares: Number(r.shares),
@@ -225,7 +226,7 @@ export function registerPortfolioApiRoutes(app: Express, deps: {
       const tab = typeof req.query.tab === 'string' ? req.query.tab.toLowerCase() : '';
       if (tab) {
         const t = cache.body.tabs.find((x: any) => x.tab === tab);
-        if (!t) return res.status(400).json({ error: `Unknown tab "${tab}". Use global, australia or bot.` });
+        if (!t) return res.status(400).json({ error: `Unknown tab "${tab}". Use global, australia, crypto or bot.` });
         return res.json({ as_of: cache.body.as_of, base_currency: 'USD', fx_to_usd: cache.body.fx_to_usd, ...t, warnings: cache.body.warnings });
       }
       res.json(cache.body);
