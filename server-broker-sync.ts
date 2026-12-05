@@ -17,9 +17,6 @@
 // Trading Bot tab, so a Webull sync subtracts them (from the bot dashboard) and
 // leaves Webull's cash alone: that cash is the bot's sleeve.
 //
-// The Crypto tab has a Webull button too: it diffs Webull's crypto positions
-// (BTC -> BTC-USD, as the tab stores them) against the Crypto tab instead.
-//
 // Owner only, like the Trading Bot tab.
 
 import type { Express, Request, Response } from 'express';
@@ -240,27 +237,9 @@ async function fetchWebull(): Promise<BrokerSnapshot> {
   return { broker: 'Webull', asOf: out.as_of ?? null, cashUsd: null, positions, notes };
 }
 
-// Webull's coins, for the Crypto tab. No bot to subtract (it trades stocks only)
-// and no cash: Webull's USD cash is the bot's sleeve.
-async function fetchWebullCrypto(): Promise<BrokerSnapshot> {
-  const out = await runBrokerScript('webull');
-  const positions = toPositions(out.crypto_positions ?? []).map(p => {
-    let t = p.ticker.toUpperCase();
-    if (!t.includes('-')) t = t.length > 3 && t.endsWith('USD') ? `${t.slice(0, -3)}-USD` : `${t}-USD`;
-    return { ...p, ticker: t };
-  });
-  const notes: string[] = [];
-  if (!positions.length) notes.push("Webull's API reports no crypto in your account, so a sync would mark any Webull coins in this tab as sold.");
-  return { broker: 'Webull', asOf: out.as_of ?? null, cashUsd: null, positions, notes };
-}
-
 // --- Routes ---------------------------------------------------------------------
 
-// Tabs a sync can target, and the brokers each one takes.
-const SYNC_TABS = { global: SYNC_BROKERS as readonly SyncBroker[], crypto: ['Webull'] as readonly SyncBroker[] } as const;
-type SyncTab = keyof typeof SYNC_TABS;
-
-interface Preview { userId: string; broker: SyncBroker; tab: SyncTab; changes: SyncChange[]; expires: number }
+interface Preview { userId: string; broker: SyncBroker; changes: SyncChange[]; expires: number }
 
 const yahoo = new YahooFinance({ suppressNotices: ['yahooSurvey'] } as any);
 
@@ -274,7 +253,7 @@ export function registerBrokerSyncRoutes(app: Express) {
   pool.on('error', (err) => console.error('Broker sync pool error:', err));
 
   const previews = new Map<string, Preview>();
-  const running = new Set<string>();
+  const running = new Set<SyncBroker>();
 
   const handle = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
     try { await fn(req, res); } catch (err: any) {
@@ -284,10 +263,10 @@ export function registerBrokerSyncRoutes(app: Express) {
     }
   };
 
-  const loadTab = async (db: pg.Pool | pg.PoolClient, userId: string, tab: SyncTab, lock = false): Promise<SyncHolding[]> => {
+  const loadGlobal = async (db: pg.Pool | pg.PoolClient, userId: string, lock = false): Promise<SyncHolding[]> => {
     const { rows } = await db.query(
-      `SELECT id, ticker, shares, avg_price, brokers FROM holdings WHERE user_id = $1 AND portfolio_type = $2${lock ? ' FOR UPDATE' : ''}`,
-      [userId, tab],
+      `SELECT id, ticker, shares, avg_price, brokers FROM holdings WHERE user_id = $1 AND portfolio_type = 'global'${lock ? ' FOR UPDATE' : ''}`,
+      [userId],
     );
     return rows.map(r => ({ id: r.id, ticker: r.ticker, shares: Number(r.shares), avg_price: Number(r.avg_price), brokers: r.brokers }));
   };
@@ -297,21 +276,16 @@ export function registerBrokerSyncRoutes(app: Express) {
     res.json({ truthifiConnected: !!s.tokens, brokers: SYNC_BROKERS });
   });
 
-  // Fetch one broker and diff it against a tab (body.tab: 'global', the default, or
-  // 'crypto'). Read-only; returns a preview id to apply.
+  // Fetch one broker and diff it. Read-only; returns a preview id to apply.
   app.post('/api/broker-sync/:broker/preview', requireUser, requireOwner, handle(async (req, res) => {
     const broker = SYNC_BROKERS.find(b => b.toLowerCase() === String(req.params.broker).toLowerCase());
     if (!broker) throw new HttpError(404, 'Unknown broker');
-    const tab = String(req.body?.tab ?? 'global') as SyncTab;
-    if (!Object.hasOwn(SYNC_TABS, tab) || !SYNC_TABS[tab].includes(broker)) throw new HttpError(400, `Can't sync the ${tab} tab with ${broker}.`);
-    // One run per broker at a time: the Webull SDK shares a token file.
     if (running.has(broker)) throw new HttpError(429, `A ${broker} sync is already running.`);
     running.add(broker);
     try {
-      const snap = tab === 'crypto' ? await fetchWebullCrypto()
-        : broker === 'Schwab' ? await fetchSchwab() : broker === 'IBKR' ? await fetchIbkr() : await fetchWebull();
+      const snap = broker === 'Schwab' ? await fetchSchwab() : broker === 'IBKR' ? await fetchIbkr() : await fetchWebull();
       const userId = authedUser(req).id;
-      const changes = computeChanges(await loadTab(pool, userId, tab), snap);
+      const changes = computeChanges(await loadGlobal(pool, userId), snap);
       // A position the broker no longer reports (sold out) comes with no broker
       // price, and the diff falls back to the app's average cost, which would
       // record the sale at break-even. Price those at the market instead; the
@@ -335,10 +309,10 @@ export function registerBrokerSyncRoutes(app: Express) {
       const now = Date.now();
       for (const [id, p] of previews) if (p.expires < now) previews.delete(id);
       const previewId = randomUUID();
-      previews.set(previewId, { userId, broker, tab, changes, expires: now + PREVIEW_TTL_MS });
-      console.log(`[broker-sync] ${broker} → ${tab} preview: ${changes.length} change(s)`);
+      previews.set(previewId, { userId, broker, changes, expires: now + PREVIEW_TTL_MS });
+      console.log(`[broker-sync] ${broker} preview: ${changes.length} change(s)`);
       res.json({
-        previewId, broker, tab, asOf: snap.asOf, notes: snap.notes, changes,
+        previewId, broker, asOf: snap.asOf, notes: snap.notes, changes,
         brokerCash: snap.cashUsd, brokerPositions: snap.positions.filter(p => p.qty > 0).length,
       });
     } finally {
@@ -376,7 +350,7 @@ export function registerBrokerSyncRoutes(app: Express) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const current = new Map((await loadTab(client, userId, preview.tab, true)).map(h => [h.id, h]));
+      const current = new Map((await loadGlobal(client, userId, true)).map(h => [h.id, h]));
       const holdingsNow = [...current.values()];
       let nextOrder: number | null = null;
 
@@ -393,14 +367,14 @@ export function registerBrokerSyncRoutes(app: Express) {
         let holdingId = c.holdingId;
         if (!holdingId) {
           if (nextOrder === null) {
-            const { rows } = await client.query(`SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM holdings WHERE user_id = $1 AND portfolio_type = $2`, [userId, preview.tab]);
+            const { rows } = await client.query(`SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM holdings WHERE user_id = $1 AND portfolio_type = 'global'`, [userId]);
             nextOrder = Number(rows[0].n);
           }
           const isCash = c.kind === 'cash';
           const { rows } = await client.query(
             `INSERT INTO holdings (user_id, ticker, shares, avg_price, avg_price_currency, portfolio_type, sort_order, brokers)
-             VALUES ($1, $2, $3, $4, 'USD', $5, $6, $7) RETURNING id`,
-            [userId, c.ticker, c.sharesAfter, isCash ? 1 : price, preview.tab, nextOrder++, JSON.stringify(c.brokersAfter)],
+             VALUES ($1, $2, $3, $4, 'USD', 'global', $5, $6) RETURNING id`,
+            [userId, c.ticker, c.sharesAfter, isCash ? 1 : price, nextOrder++, JSON.stringify(c.brokersAfter)],
           );
           holdingId = rows[0].id;
         } else {
@@ -427,7 +401,7 @@ export function registerBrokerSyncRoutes(app: Express) {
       client.release();
     }
     previews.delete(String(previewId));
-    console.log(`[broker-sync] ${preview.broker} → ${preview.tab} applied ${chosen.length} change(s): ${chosen.map(x => x.c.ticker).join(', ')}`);
+    console.log(`[broker-sync] ${preview.broker} applied ${chosen.length} change(s): ${chosen.map(x => x.c.ticker).join(', ')}`);
     res.json({ ok: true, applied: chosen.length });
   }));
 

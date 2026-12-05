@@ -1,4 +1,4 @@
-// "Sync with <broker>" for the Global tab (and Webull for the Crypto tab): fetches the broker's real holdings
+// "Sync with <broker>" for the Global tab: fetches the broker's real holdings
 // (server-broker-sync.ts), shows how the app differs, and applies only the rows the
 // owner ticks. Schwab is read through Truthifi, which needs a one-time sign-in.
 
@@ -40,8 +40,7 @@ async function postJson(url: string, body?: unknown) {
   return { ok: res.ok, status: res.status, data };
 }
 
-export function BrokerSyncModal({ broker, tab = 'global', onClose }: { broker: SyncBroker; tab?: 'global' | 'crypto'; onClose: () => void }) {
-  const tabName = tab === 'crypto' ? 'Crypto tab' : 'Global tab';
+export function BrokerSyncModal({ broker, onClose }: { broker: SyncBroker; onClose: () => void }) {
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -57,7 +56,7 @@ export function BrokerSyncModal({ broker, tab = 'global', onClose }: { broker: S
     setError(null);
     setNeedsConnect(false);
     setPreview(null);
-    const { ok, data } = await postJson(`/api/broker-sync/${broker.toLowerCase()}/preview`, { tab });
+    const { ok, data } = await postJson(`/api/broker-sync/${broker.toLowerCase()}/preview`);
     if (!ok) {
       setError(data.error || 'Sync failed.');
       setNeedsConnect(!!data.needsConnect);
@@ -68,7 +67,7 @@ export function BrokerSyncModal({ broker, tab = 'global', onClose }: { broker: S
       setPrices(Object.fromEntries(p.changes.filter(c => c.txPrice != null && c.kind !== 'cash').map(c => [c.key, String(+c.txPrice!.toFixed(4))])));
     }
     setLoading(false);
-  }, [broker, tab]);
+  }, [broker]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -121,9 +120,9 @@ export function BrokerSyncModal({ broker, tab = 'global', onClose }: { broker: S
     if (!preview) return '';
     const n = preview.changes.length;
     return n === 0
-      ? `The ${tabName} matches ${broker}${preview.brokerCash != null ? `, cash included (${fmtUsd(preview.brokerCash)})` : ''}.`
-      : `${n} difference${n === 1 ? '' : 's'} between the ${tabName} and ${broker}. Tick the ones to apply.`;
-  }, [preview, broker, tabName]);
+      ? `The Global tab matches ${broker}${preview.brokerCash != null ? `, cash included (${fmtUsd(preview.brokerCash)})` : ''}.`
+      : `${n} difference${n === 1 ? '' : 's'} between the Global tab and ${broker}. Tick the ones to apply.`;
+  }, [preview, broker]);
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4" onMouseDown={() => !applying && onClose()}>
@@ -136,7 +135,7 @@ export function BrokerSyncModal({ broker, tab = 'global', onClose }: { broker: S
       >
         <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4 dark:border-zinc-800">
           <div>
-            <h3 id="broker-sync-title" className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Sync {tab === 'crypto' ? 'crypto ' : ''}with {broker}</h3>
+            <h3 id="broker-sync-title" className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Sync with {broker}</h3>
             <p className="text-xs text-zinc-500">Read-only from the broker. Nothing changes here until you apply.</p>
           </div>
           <div className="flex items-center gap-1">

@@ -7120,15 +7120,6 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                 ))}
               </div>
             )}
-            {activeTab === 'crypto' && isOwnerUser && (
-              <button
-                onClick={() => setBrokerSyncOpen('Webull')}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-900 rounded-lg font-medium transition-colors shadow-sm whitespace-nowrap text-sm dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800"
-                title="Compare this tab with your Webull crypto and apply the differences"
-              >
-                <RefreshCw className="w-3.5 h-3.5" /> Sync Webull
-              </button>
-            )}
             <button
               onClick={() => setShowResetConfirm(true)}
               disabled={isResetting || holdings.length === 0}
@@ -8762,7 +8753,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
 
       <Toaster position="top-right" richColors />
       <ConfirmDialogHost />
-      {brokerSyncOpen && <BrokerSyncModal broker={brokerSyncOpen} tab={activeTab === 'crypto' ? 'crypto' : 'global'} onClose={() => setBrokerSyncOpen(null)} />}
+      {brokerSyncOpen && <BrokerSyncModal broker={brokerSyncOpen} onClose={() => setBrokerSyncOpen(null)} />}
       {fxWarning.length > 0 && (
         <div
           role="status"
