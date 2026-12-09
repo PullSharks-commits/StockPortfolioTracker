@@ -220,7 +220,8 @@ async function fetchWebull(): Promise<BrokerSnapshot> {
   try {
     const r = await fetch(`${botUrl}/api/positions`, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    bot = ((await r.json()).positions ?? []).map((p: any) => ({ symbol: String(p.symbol).toUpperCase(), qty: Number(p.qty) || 0 }));
+    // Unfilled entry orders hold no Webull shares, so there's nothing to subtract for them.
+    bot = ((await r.json()).positions ?? []).filter((p: any) => !p.pending_confirmation).map((p: any) => ({ symbol: String(p.symbol).toUpperCase(), qty: Number(p.qty) || 0 }));
   } catch (err: any) {
     throw new HttpError(502, `Can't tell which Webull positions are the trading bot's: its dashboard at ${botUrl} didn't answer (${err?.message ?? err}).`);
   }

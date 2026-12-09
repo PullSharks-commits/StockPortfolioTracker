@@ -73,7 +73,7 @@ export function registerPortfolioApiRoutes(app: Express, deps: {
     try {
       const snap: any = await fetch(`${botUrl}/api/positions`, { signal: AbortSignal.timeout(10_000) }).then(r => r.json());
       for (const p of snap?.positions ?? []) {
-        if (!(Number(p.qty) > 0)) continue;
+        if (!(Number(p.qty) > 0) || p.pending_confirmation) continue; // unfilled entry: no shares yet
         out.push({ tab: 'bot', ticker: String(p.symbol).toUpperCase(), shares: Number(p.qty), avgCost: Number(p.entry_price) || 0, currency: 'USD', brokers: { Webull: Number(p.qty) } });
       }
       const cash = snap?.totals?.remaining_cash;

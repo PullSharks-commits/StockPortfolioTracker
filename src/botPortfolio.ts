@@ -72,7 +72,9 @@ async function load(userId: string) {
       authedFetch('GET', '/api/bot/trade-history').catch(() => ({ ok: false, trade_history: [] })),
     ]);
     const updatedAt = snap.updated_at || new Date().toISOString();
-    const positions: any[] = snap.positions || [];
+    // Entry orders that haven't filled own no shares yet: leave them out (the
+    // bot dashboard's own table still lists them, marked pending).
+    const positions: any[] = (snap.positions || []).filter((p: any) => !p.pending_confirmation);
     const closed: any[] = history?.ok ? history.trade_history || [] : [];
 
     const holdings = new Map<string, { id: string; data: any }>();
