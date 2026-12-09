@@ -43,6 +43,10 @@ interface PerformanceChartProps {
   activeCurrency?: string;
   // The combined view: data already simulated by usePerformanceData across every tab.
   combined?: PerformanceData;
+  // Lines to compare against (Yahoo symbol -> label); the stock indices by default.
+  benchmarks?: Record<string, string>;
+  // Keeps this chart's range/lines settings apart from the other tabs' (e.g. 'crypto').
+  settingsKey?: string;
 }
 
 const BASE_BENCHMARKS: Record<string, string> = {
@@ -54,6 +58,8 @@ const BASE_BENCHMARKS: Record<string, string> = {
 // Combined view: also each tab's money in its own market (Global and the bot in the
 // S&P 500, Australia in the ASX 200).
 export const COMBINED_BENCHMARKS: Record<string, string> = { ...BASE_BENCHMARKS, [BLEND]: 'Own markets' };
+// Crypto tab: the two big coins, plus the S&P 500 (the value view's "your deposits" line uses it).
+export const CRYPTO_BENCHMARKS: Record<string, string> = { 'BTC-USD': 'Bitcoin', 'ETH-USD': 'Ethereum', '^GSPC': 'S&P 500' };
 
 // Value view: what your actual deposits and withdrawals, on the same days, would be
 // worth in the S&P 500.
@@ -82,6 +88,8 @@ const COLORS: Record<string, string> = {
   '^RUT': '#f59e0b', // Amber 500
   '^IXIC': '#06b6d4', // Cyan 500
   '^DJI': '#ef4444', // Red 500
+  'BTC-USD': '#f7931a', // Bitcoin orange
+  'ETH-USD': '#627eea', // Ethereum blue
   [BLEND]: '#a855f7', // Purple 500
 };
 
@@ -285,22 +293,22 @@ export function usePerformanceData({ user, holdings, activeCurrency = 'USD', ben
     return () => {
       isMounted = false;
     };
-  }, [simulationKey, activeCurrency, enabled]); // Use simulationKey instead of raw holdings
+  }, [simulationKey, activeCurrency, enabled, Object.keys(benchmarks).join(',')]); // Use simulationKey instead of raw holdings
 
   return { data, loading, error };
 }
 
-export const PerformanceChart: React.FC<PerformanceChartProps> = memo(({ user, holdings, activeCurrency = 'USD', combined }) => {
-  const BENCHMARKS = combined ? COMBINED_BENCHMARKS : BASE_BENCHMARKS;
-  const own = usePerformanceData({ user, holdings, activeCurrency, enabled: !combined });
+export const PerformanceChart: React.FC<PerformanceChartProps> = memo(({ user, holdings, activeCurrency = 'USD', combined, benchmarks, settingsKey }) => {
+  const BENCHMARKS = combined ? COMBINED_BENCHMARKS : benchmarks ?? BASE_BENCHMARKS;
+  const own = usePerformanceData({ user, holdings, activeCurrency, benchmarks: BENCHMARKS, enabled: !combined });
   const { data, loading, error } = combined ?? own;
   // The combined chart keeps its own settings (it opens on the money-weighted view).
-  const key = (name: string) => `portfolio_perf_${combined ? 'combined_' : ''}${name}`;
+  const key = (name: string) => `portfolio_perf_${combined ? 'combined_' : settingsKey ? `${settingsKey}_` : ''}${name}`;
   const [timeRange, setTimeRange] = useState<string>(() => readStored(key('timerange')) || (combined ? 'All' : '1Y'));
   const [displayMode, setDisplayMode] = useState<'value' | 'percent'>(() => (readStored(key('displaymode')) as 'value' | 'percent') || 'percent');
   const [weightingMethod, setWeightingMethod] = useState<'time' | 'money'>(() => (readStored(key('weighting')) as 'time' | 'money') || (combined ? 'money' : 'time'));
   const [visibleBenchmarks, setVisibleBenchmarks] = useState<Set<string>>(() => {
-    const fallback = combined ? ['^IXIC', '^GSPC', BLEND] : ['^GSPC', '^IXIC'];
+    const fallback = combined ? ['^IXIC', '^GSPC', BLEND] : benchmarks ? Object.keys(benchmarks).slice(0, 2) : ['^GSPC', '^IXIC'];
     try { return new Set(JSON.parse(readStored(key('benchmarks')) || 'null') ?? fallback); } catch { return new Set(fallback); }
   });
 

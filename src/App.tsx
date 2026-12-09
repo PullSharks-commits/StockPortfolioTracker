@@ -47,7 +47,7 @@ import {
   increment
 } from './backend';
 import { StatCard, AllocationChart, PortfolioSummary, AnimatedCountUp } from './components/DashboardComponents';
-import { PerformanceChart, usePerformanceData, COMBINED_BENCHMARKS, type PerfHolding } from './components/PerformanceChart';
+import { PerformanceChart, usePerformanceData, COMBINED_BENCHMARKS, CRYPTO_BENCHMARKS, type PerfHolding } from './components/PerformanceChart';
 import { moneyWeightedReturn } from './lib/performanceSimulation';
 import { HistoricalPriceChart } from './components/HistoricalPriceChart';
 import { WatchlistSparkline } from './components/WatchlistSparkline';
@@ -7259,10 +7259,12 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                       </div>
                       <div className="flex-1 w-full h-full relative z-10">
                         {user ? (
-                          <PerformanceChart 
-                            user={user} 
-                            holdings={holdings} 
-                            activeCurrency={activeCurrency} 
+                          <PerformanceChart
+                            key={activeTab === 'crypto' ? 'crypto' : 'stocks'}
+                            user={user}
+                            holdings={holdings}
+                            activeCurrency={activeCurrency}
+                            {...(activeTab === 'crypto' ? { benchmarks: CRYPTO_BENCHMARKS, settingsKey: 'crypto' } : {})}
                           />
                         ) : (
                           <div className="flex items-center justify-center h-full text-zinc-400 italic">Please sign in to view performance.</div>
