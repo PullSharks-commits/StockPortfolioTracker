@@ -11,7 +11,7 @@ import { inRealizedWindow, realizedByWindow, type CombinedBreakdown, type Holdin
 
 export type CombinedDetailKey = 'value' | 'return' | 'realized' | 'day' | PeriodKey;
 
-const TAB_LABEL: Record<string, string> = { global: 'Global', australia: 'Australia', bot: 'Trading Bot' };
+const TAB_LABEL: Record<string, string> = { global: 'Global', australia: 'Australia', crypto: 'Crypto', bot: 'Trading Bot' };
 const PERIOD_LABEL: Record<PeriodKey, string> = { sixMonths: '6 months', ytd: 'year to date', oneYear: '1 year' };
 const tone = (v: number | null | undefined) => (v == null || Math.abs(v) < 0.005 ? 'text-zinc-500' : v > 0 ? 'text-emerald-600' : 'text-rose-600');
 const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
