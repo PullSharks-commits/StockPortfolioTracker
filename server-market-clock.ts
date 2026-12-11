@@ -34,6 +34,12 @@ function localTime(tz: string, now: Date): { day: number; minutes: number } {
   return { day, minutes: Number(get('hour')) * 60 + Number(get('minute')) };
 }
 
+// The US overnight session: 9 pm to 4 am New York time, Sunday night to Friday morning.
+export function isUsOvernight(now = new Date()): boolean {
+  const { day, minutes } = localTime(US.tz, now);
+  return (day <= 4 && minutes >= 21 * 60) || (day >= 1 && day <= 5 && minutes < 4 * 60);
+}
+
 function inSession(s: Session, now: Date): boolean {
   const { day, minutes } = localTime(s.tz, now);
   return day >= 1 && day <= 5 && minutes >= s.open && minutes < s.close;
@@ -53,7 +59,8 @@ export function isMarketOpen(symbol: string, now = new Date()): boolean {
   if (INDEX_SESSION[sym]) return inSession(INDEX_SESSION[sym], now);
   const dot = sym.lastIndexOf('.');
   const suffix = dot > 0 ? sym.slice(dot + 1) : '';
-  if (!suffix || sym.startsWith('^')) return inSession(US, now); // US listings and US indices
+  if (sym.startsWith('^')) return inSession(US, now); // US indices
+  if (!suffix) return inSession(US, now) || isUsOvernight(now); // US listings
   const session = BY_SUFFIX[suffix];
   // Unknown exchange: poll on weekdays rather than miss it.
   return session ? inSession(session, now) : inSession({ tz: 'UTC', open: 0, close: 24 * 60 }, now);

@@ -9,9 +9,11 @@ import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 
 import YahooFinance from 'yahoo-finance2';
-const yahooFinance = new YahooFinance();
+// Option errors aren't logged: quotesWithOvernight passes one the library doesn't know.
+const yahooFinance = new YahooFinance({ validation: { logOptionsErrors: false } });
 import finnhubModule from 'finnhub';
 import { isMarketOpen } from './server-market-clock';
+import { quotesWithOvernight } from './server-overnight';
 const finnhub: any = (finnhubModule as any)?.default || finnhubModule;
 import fs from 'fs';
 import path from 'path';
@@ -1373,13 +1375,12 @@ async function startServer() {
     try {
       let quotesArray: any[] = [];
       try {
-        const results = await yahooWithRetry(() => yahooFinance.quote(symbolsToFetch, {}, { validateResult: false }));
-        quotesArray = Array.isArray(results) ? results : [results];
+        quotesArray = await yahooWithRetry(() => quotesWithOvernight(yahooFinance, symbolsToFetch));
       } catch (bulkErr: any) {
         console.warn(`[API] Bulk Yahoo Finance quotes failed. Falling back to fetching individually. Error: ${bulkErr.message || bulkErr}`);
         for (const sym of symbolsToFetch) {
           try {
-            const result = await yahooWithRetry(() => yahooFinance.quote(sym, {}, { validateResult: false }));
+            const [result] = await yahooWithRetry(() => quotesWithOvernight(yahooFinance, [sym]));
             if (result) {
               quotesArray.push(result);
             }
@@ -1412,7 +1413,9 @@ async function startServer() {
         let previousClose = quote.regularMarketPreviousClose;
         let marketState = quote.marketState || 'REGULAR';
         
-        if (quote.marketState === 'PRE' && quote.preMarketPrice) {
+        if (quote.marketState === 'OVERNIGHT' && quote.overnightMarketPrice) {
+          price = quote.overnightMarketPrice;
+        } else if (quote.marketState === 'PRE' && quote.preMarketPrice) {
           price = quote.preMarketPrice;
         } else if ((quote.marketState === 'POST' || quote.marketState === 'CLOSED' || quote.marketState === 'POSTPOST') && quote.postMarketPrice) {
           price = quote.postMarketPrice;
@@ -2242,13 +2245,12 @@ async function startServer() {
       try {
         let quotesArray: any[] = [];
         try {
-          const results = await yahooWithRetry(() => yahooFinance.quote(symbols, {}, { validateResult: false }));
-          quotesArray = Array.isArray(results) ? results : [results];
+          quotesArray = await yahooWithRetry(() => quotesWithOvernight(yahooFinance, symbols));
         } catch (bulkErr: any) {
           // If bulk fetch failed, fall back to fetching them individually or in batches to isolate bad tickers
           for (const sym of symbols) {
             try {
-              const res = await yahooWithRetry(() => yahooFinance.quote(sym, {}, { validateResult: false }));
+              const [res] = await yahooWithRetry(() => quotesWithOvernight(yahooFinance, [sym]));
               if (res) {
                 quotesArray.push(res);
               }
@@ -2264,7 +2266,9 @@ async function startServer() {
             let price = quote.regularMarketPrice;
             let previousClose = quote.regularMarketPreviousClose;
             
-            if (quote.marketState === 'PRE' && quote.preMarketPrice) {
+            if (quote.marketState === 'OVERNIGHT' && quote.overnightMarketPrice) {
+              price = quote.overnightMarketPrice;
+            } else if (quote.marketState === 'PRE' && quote.preMarketPrice) {
               price = quote.preMarketPrice;
             } else if ((quote.marketState === 'POST' || quote.marketState === 'CLOSED' || quote.marketState === 'POSTPOST') && quote.postMarketPrice) {
               price = quote.postMarketPrice;
@@ -2296,7 +2300,7 @@ async function startServer() {
   }
 
   // Every 15 s while a wanted symbol's market is open (US 4:00-20:00 ET incl. extended
-  // hours, ASX 10:00-16:15 Sydney, ...). Closed markets aren't polled: their prices
+  // hours and 21:00-4:00 overnight, ASX 10:00-16:15 Sydney, ...). Closed markets aren't polled: their prices
   // come when a page loads or the user taps Refresh (/api/quotes).
   setInterval(() => { if (clientSymbols.size > 0) fetchYahooQuotes(); }, 15000);
 

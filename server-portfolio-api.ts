@@ -14,6 +14,7 @@
 // both converted to USD at today's rate. A holding Yahoo can't price is valued at
 // its average cost and marked price_source "cost".
 
+import { quotesWithOvernight } from './server-overnight';
 import type { Express, Request, Response } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
@@ -87,20 +88,20 @@ export function registerPortfolioApiRoutes(app: Express, deps: {
   async function quotes(symbols: string[]) {
     const out = new Map<string, any>();
     if (!symbols.length) return out;
-    const list: any[] = await deps.yahooWithRetry(() => deps.yahooFinance.quote(symbols, {}, { validateResult: false }))
-      .then((r: any) => (Array.isArray(r) ? r : [r]))
+    const list: any[] = await deps.yahooWithRetry(() => quotesWithOvernight(deps.yahooFinance, symbols))
       .catch(async () => {
         // One bad symbol fails the bulk call; fetch one by one instead.
-        const each = await Promise.all(symbols.map(s => deps.yahooFinance.quote(s, {}, { validateResult: false }).catch(() => null)));
+        const each = await Promise.all(symbols.map(s => quotesWithOvernight(deps.yahooFinance, [s]).then(r => r[0]).catch(() => null)));
         return each.filter(Boolean);
       });
     for (const q of list) if (q?.symbol) out.set(String(q.symbol).toUpperCase(), q);
     return out;
   }
 
-  // The price the app shows: pre-market or after-hours when that's the live session.
+  // The price the app shows: pre-market, after-hours or overnight when that's the live session.
   function livePrice(q: any): number | null {
     if (!q) return null;
+    if (q.marketState === 'OVERNIGHT' && q.overnightMarketPrice) return q.overnightMarketPrice;
     if (q.marketState === 'PRE' && q.preMarketPrice) return q.preMarketPrice;
     if (['POST', 'POSTPOST', 'CLOSED'].includes(q.marketState) && q.postMarketPrice) return q.postMarketPrice;
     return typeof q.regularMarketPrice === 'number' ? q.regularMarketPrice : null;

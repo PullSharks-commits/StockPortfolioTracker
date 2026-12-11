@@ -4,6 +4,7 @@
 // the move from exactly this; nothing here calls an AI.
 
 import type { Express } from 'express';
+import { quotesWithOvernight } from './server-overnight';
 
 interface Article { title: string; summary: string; source: string; url: string; time: string }
 
@@ -22,7 +23,7 @@ const cache = new Map<string, { at: number; data: any }>();
 function liveMove(q: any): { price: number | null; base: number | null; percent: number | null } {
   const state: string = q?.marketState || 'REGULAR';
   const pre = state.startsWith('PRE');
-  const price = Number((pre ? q?.preMarketPrice : state !== 'REGULAR' ? q?.postMarketPrice : undefined) ?? q?.regularMarketPrice ?? NaN);
+  const price = Number((state === 'OVERNIGHT' ? q?.overnightMarketPrice : pre ? q?.preMarketPrice : state !== 'REGULAR' ? q?.postMarketPrice : undefined) ?? q?.regularMarketPrice ?? NaN);
   const base = Number((pre ? q?.regularMarketPrice : q?.regularMarketPreviousClose) ?? NaN);
   const ok = Number.isFinite(price) && base > 0;
   return { price: Number.isFinite(price) ? price : null, base: base > 0 ? base : null, percent: ok ? ((price - base) / base) * 100 : null };
@@ -55,13 +56,16 @@ export function registerWhatsMovingRoutes(app: Express, deps: {
       const sectorName: string | undefined = summary?.assetProfile?.sector;
       const sectorEtf = isUs && sectorName ? SECTOR_ETF[sectorName] : undefined;
 
-      const contextSymbols = [marketSymbol, sectorEtf].filter(Boolean) as string[];
+      const contextSymbols = [...new Set([isUs ? symbol : null, marketSymbol, sectorEtf].filter(Boolean) as string[])];
       const ctxQuotes: any[] = contextSymbols.length
-        ? await yahooWithRetry(() => yahooFinance.quote(contextSymbols, {}, { validateResult: false })).then((r: any) => (Array.isArray(r) ? r : [r])).catch(() => [])
+        ? await yahooWithRetry(() => quotesWithOvernight(yahooFinance, contextSymbols)).catch(() => [])
         : [];
       const pct = (sym?: string) => (sym ? liveMove(ctxQuotes.find(x => x?.symbol === sym)).percent : null);
-      const state: string = p.marketState || 'REGULAR';
-      const move = liveMove(p);
+      // The summary has no overnight prices; the quote does.
+      const ownQuote = ctxQuotes.find(x => x?.symbol === symbol);
+      const latest = ownQuote?.marketState === 'OVERNIGHT' ? ownQuote : p;
+      const state: string = latest.marketState || 'REGULAR';
+      const move = liveMove(latest);
 
       // Headlines from both sources, newest first, without duplicates.
       const articles: Article[] = [];

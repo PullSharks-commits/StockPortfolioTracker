@@ -3984,8 +3984,9 @@ export default function App() {
       setQuotes(prev => {
         let next: typeof prev | null = null;
         for (const [symbol, trade] of trades) {
-          // Only update if price actually changed or we don't have it
-          if (prev[symbol] && prev[symbol].price === trade.p) continue;
+          // Only update if the price or session actually changed or we don't have it
+          const had = prev[symbol] as any;
+          if (had && had.price === trade.p && (!trade.ms || had.marketState === trade.ms)) continue;
           next ??= { ...prev };
           next[symbol] = {
             ...prev[symbol],
@@ -6025,6 +6026,8 @@ Use professional Markdown formatting with clear headings and bullet points.`;
     } else if (state === 'POST' || state === 'CLOSED' || state === 'POSTPOST') {
       label = 'POST';
       color = 'bg-indigo-100 text-indigo-700';
+    } else if (state === 'OVERNIGHT') {
+      color = 'bg-sky-100 text-sky-700';
     }
     
     return (
@@ -6136,6 +6139,15 @@ Use professional Markdown formatting with clear headings and bullet points.`;
         <div className="flex items-center gap-1.5 py-0.5 bg-indigo-50 text-indigo-700 rounded-full text-[10px] font-bold border px-1.5 sm:px-2 border-indigo-100 ml-2">
           <div className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
           <span className="hidden sm:inline">POST</span>
+        </div>
+      );
+    }
+
+    if (state === 'OVERNIGHT') {
+      return (
+        <div className="flex items-center gap-1.5 py-0.5 bg-sky-50 text-sky-700 rounded-full text-[10px] font-bold border px-1.5 sm:px-2 border-sky-100 ml-2">
+          <div className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
+          <span className="hidden sm:inline">OVERNIGHT</span>
         </div>
       );
     }

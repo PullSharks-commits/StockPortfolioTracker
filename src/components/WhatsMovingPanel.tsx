@@ -17,7 +17,7 @@ export interface MoveData {
 }
 export interface AiAnswer { text: string; model?: string; fallbackNotice?: string }
 
-const SESSION: Record<string, string> = { PRE: 'pre-market', PREPRE: 'pre-market', POST: 'after hours', POSTPOST: 'after hours', CLOSED: 'last session' };
+const SESSION: Record<string, string> = { PRE: 'pre-market', PREPRE: 'pre-market', POST: 'after hours', POSTPOST: 'after hours', OVERNIGHT: 'overnight', CLOSED: 'last session' };
 const fmtPct = (n: number | null | undefined) => (n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`);
 const ago = (iso: string) => {
   const mins = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
