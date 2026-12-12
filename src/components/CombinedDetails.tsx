@@ -1,5 +1,5 @@
 // Detail panels for the combined summary cards, across all portfolio tabs: holdings
-// by value, return by holding, each sale behind Realized Return, today's movers, and
+// by value, total and unrealized return by holding, each sale behind Realized Return, today's movers, and
 // what makes up Total Gain 6M / YTD / 1Y. Rows come from the same breakdown the cards
 // sum (src/lib/combinedBreakdown.ts), so each panel adds up to its card.
 
@@ -9,7 +9,7 @@ import { clsx } from 'clsx';
 import { formatCurrency } from '../lib/currency';
 import { inRealizedWindow, realizedByWindow, type CombinedBreakdown, type HoldingBreakdown, type PeriodKey, type RealizedWindow } from '../lib/combinedBreakdown';
 
-export type CombinedDetailKey = 'value' | 'return' | 'realized' | 'day' | PeriodKey;
+export type CombinedDetailKey = 'value' | 'total' | 'return' | 'realized' | 'day' | PeriodKey;
 
 const TAB_LABEL: Record<string, string> = { global: 'Global', australia: 'Australia', crypto: 'Crypto', bot: 'Trading Bot' };
 const PERIOD_LABEL: Record<PeriodKey, string> = { sixMonths: '6 months', ytd: 'year to date', oneYear: '1 year' };
@@ -87,11 +87,28 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
       { label: 'Weight', align: 'right', cell: r => `${((r.value / totals.totalValue) * 100).toFixed(1)}%`, className: 'text-zinc-500' },
       { label: '', cell: r => <Bar v={r.value} max={max} share />, wide: true, secondary: true },
     ]} />;
+  } else if (detail === 'total') {
+    const list = rows.filter(r => !r.isCash)
+      .map(r => ({ ...r, unrealized: r.value - r.cost, total: r.value - r.cost + r.realized }))
+      .filter(r => Math.abs(r.shares) > 0 || Math.abs(r.realized) > 0.005)
+      .sort((a, b) => b.total - a.total);
+    const max = Math.max(0, ...list.map(r => Math.abs(r.total)));
+    const total = totals.totalProfitLoss + periodStats.allTimeRealized;
+    title = 'Total return by holding';
+    summary = <>Gain on what you hold <span className={tone(totals.totalProfitLoss)}>{money(totals.totalProfitLoss, true)}</span> + profit on what you've sold <span className={tone(periodStats.allTimeRealized)}>{money(periodStats.allTimeRealized, true)}</span> = <span className={tone(total)}>{money(total, true)}</span> · excludes dividends, fees and tax</>;
+    body = <Table rows={list} rowKey={r => r.id} columns={[
+      { label: 'Asset', cell: r => r.ticker },
+      { label: 'Tab', cell: r => tabCell(r), secondary: true },
+      { label: 'Unrealized', align: 'right', cell: r => <span className={clsx('font-mono', tone(r.unrealized))}>{money(r.unrealized, true)}</span>, secondary: true },
+      { label: 'Realized', align: 'right', cell: r => <span className={clsx('font-mono', tone(r.realized))}>{money(r.realized, true)}</span>, secondary: true },
+      { label: 'Total', align: 'right', cell: r => <span className={clsx('font-mono font-semibold', tone(r.total))}>{money(r.total, true)}</span> },
+      { label: '', cell: r => <Bar v={r.total} max={max} />, wide: true, secondary: true },
+    ]} />;
   } else if (detail === 'return') {
     const list = nonCash.map(r => ({ ...r, pl: r.value - r.cost })).sort((a, b) => b.pl - a.pl);
     const max = Math.max(0, ...list.map(r => Math.abs(r.pl)));
     const up = list.filter(r => r.pl > 0.005).length, down = list.filter(r => r.pl < -0.005).length;
-    title = 'Return by holding';
+    title = 'Unrealized return by holding';
     summary = <>Current value minus what you paid for the shares you hold: <span className={tone(totals.totalProfitLoss)}>{money(totals.totalProfitLoss, true)} ({pct(totals.totalProfitLossPercent)})</span> on {money(totals.totalCost)} · {up} up, {down} down</>;
     body = <Table rows={list} rowKey={r => r.id} columns={[
       { label: 'Asset', cell: r => r.ticker },

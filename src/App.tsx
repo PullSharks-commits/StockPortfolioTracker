@@ -101,6 +101,13 @@ const DEFAULT_TAB_SETTINGS: Record<string, { benchmark: string, riskProfile: str
   bot: { benchmark: 'SPY', riskProfile: 'aggressive', targetReturn: 10, currency: 'USD' },
 };
 
+// Sections and columns that only make sense for companies (earnings, dividends,
+// sectors, fundamentals, the S&P-relative Fear & Greed), hidden on the Crypto tab.
+// The choices stay saved for the other tabs.
+const CRYPTO_HIDDEN_WIDGETS = new Set(['calendar', 'dividends', 'sectorHeatmap', 'portfolioFundamentals', 'aiExposure']);
+const CRYPTO_HIDDEN_COLUMNS = new Set(['fearGreed', 'revenueGrowth', 'earningsGrowth', 'operatingMargin', 'psRatio', 'peRatio']);
+const CRYPTO_GROUPINGS = new Set(['none', 'assetType', 'marketCap']);
+
 // Yahoo symbols per tab: ASX listings take ".AX" (BHP -> BHP.AX), coins are quoted
 // against the dollar (BTC -> BTC-USD). Symbols that already carry a suffix are kept.
 function normalizeTicker(tab: string, ticker: string): string {
@@ -2255,6 +2262,8 @@ export default function App() {
     { id: 'aiExposure', label: 'AI Build-out Exposure' },
   ];
 
+  const tabWidgets = activeTab === 'crypto' ? widgetOrder.filter(w => !CRYPTO_HIDDEN_WIDGETS.has(w)) : widgetOrder;
+
   const removeWidget = (id: string) => {
     setWidgetOrder(prev => prev.filter(w => w !== id));
   };
@@ -2302,7 +2311,9 @@ export default function App() {
 
   // Sort state
   const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: 'asc' | 'desc' }>({ key: 'currentValue', direction: 'desc' });
-  const [tableGrouping, setTableGrouping] = useState<'none' | 'theme' | 'aiExposure' | 'assetType' | 'sector' | 'industry' | 'marketCap'>('none');
+  const [savedTableGrouping, setTableGrouping] = useState<'none' | 'theme' | 'aiExposure' | 'assetType' | 'sector' | 'industry' | 'marketCap'>('none');
+  // The Crypto tab has no sectors, themes or AI buckets: it falls back to no grouping.
+  const tableGrouping = activeTab === 'crypto' && !CRYPTO_GROUPINGS.has(savedTableGrouping) ? 'none' : savedTableGrouping;
 
 
   const [filterGroup, setFilterGroup] = useState<string | null>(null);
@@ -2328,7 +2339,7 @@ export default function App() {
   // Columns to render: the user's order minus hidden ones and, when fitting, minus
   // the lowest-priority columns that don't fit the available width.
   const { displayedColumns, autoHiddenColumns } = useMemo(() => {
-    const visible = columnOrder.filter(c => c === 'ticker' || !hiddenColumns.includes(c));
+    const visible = columnOrder.filter(c => c === 'ticker' || (!hiddenColumns.includes(c) && !(activeTab === 'crypto' && CRYPTO_HIDDEN_COLUMNS.has(c))));
     if (!fitColumns || holdingsTableWidth === 0) return { displayedColumns: visible, autoHiddenColumns: [] as string[] };
     const fixed = (tableGrouping === 'none' ? HOLDINGS_DRAG_COLUMN_WIDTH : 0) + HOLDINGS_ACTIONS_COLUMN_WIDTH;
     let budget = holdingsTableWidth - fixed;
@@ -2344,7 +2355,7 @@ export default function App() {
       displayedColumns: visible.filter(c => kept.has(c)),
       autoHiddenColumns: visible.filter(c => !kept.has(c)),
     };
-  }, [columnOrder, hiddenColumns, fitColumns, holdingsTableWidth, tableGrouping]);
+  }, [columnOrder, hiddenColumns, fitColumns, holdingsTableWidth, tableGrouping, activeTab]);
 
   // Settings state
   const [tabSettings, setTabSettings] = useState<Record<string, { benchmark: string, riskProfile: string, targetReturn: number, currency: string }>>(DEFAULT_TAB_SETTINGS);
@@ -2715,7 +2726,7 @@ export default function App() {
       await setDoc(doc(db, 'settings', user.uid), {
         tableLayout: {
           columnOrder: layout.columnOrder !== undefined ? layout.columnOrder : columnOrder,
-          tableGrouping: layout.tableGrouping !== undefined ? layout.tableGrouping : tableGrouping,
+          tableGrouping: layout.tableGrouping !== undefined ? layout.tableGrouping : savedTableGrouping,
           sortConfig: layout.sortConfig !== undefined ? layout.sortConfig : sortConfig,
           hiddenColumns: layout.hiddenColumns !== undefined ? layout.hiddenColumns : hiddenColumns,
           fitColumns: layout.fitColumns !== undefined ? layout.fitColumns : fitColumns
@@ -6789,17 +6800,32 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                       </SummaryCardButton>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-x-6 gap-y-4">
-                      <SummaryCardButton active={combinedDetail === 'return'} onClick={() => toggleCombinedDetail('return')} label="Combined Return" className="space-y-0.5">
+                    <div className="min-w-0 grid grid-cols-2 gap-x-6 gap-y-4 sm:flex sm:items-start sm:gap-x-10 sm:overflow-x-auto sm:[&>*]:shrink-0 sm:px-2.5 sm:-mx-2.5 sm:pt-2.5 sm:-mt-2.5 sm:pb-3 combined-cards-scroll">
+                      {(() => {
+                        const unrealized = combinedStats.totalProfitLoss, realized = combinedPeriodStats.allTimeRealized, total = unrealized + realized;
+                        return (
+                          <SummaryCardButton active={combinedDetail === 'total'} onClick={() => toggleCombinedDetail('total')} label="Total Return" className="space-y-0.5">
+                            <div className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                              Total Return
+                            </div>
+                            <div className={cn("text-lg xl:text-xl font-medium flex items-center gap-2 whitespace-nowrap", total >= 0 ? "text-emerald-600" : "text-rose-600")}>
+                              <AnimatedCountUp value={total} currency={userSettings.combinedCurrency || 'USD'} includeSign={true} />
+                            </div>
+                            <div className="text-xs font-medium text-zinc-500">Unrealized + realized</div>
+                          </SummaryCardButton>
+                        );
+                      })()}
+
+                      <SummaryCardButton active={combinedDetail === 'return'} onClick={() => toggleCombinedDetail('return')} label="Unrealized Return" className="space-y-0.5">
                         <div className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
-                          Combined Return
+                          Unrealized Return
                         </div>
                         <div className={cn("text-lg xl:text-xl font-medium flex items-center gap-2 whitespace-nowrap", combinedStats.totalProfitLossPercent >= 0 ? "text-emerald-600" : "text-rose-600")}>
                           <AnimatedCountUp value={combinedStats.totalProfitLoss} currency={userSettings.combinedCurrency || 'USD'} includeSign={true} />
                         </div>
                         <div className={cn("text-xs font-medium flex items-center gap-1", combinedStats.totalProfitLossPercent >= 0 ? "text-emerald-600" : "text-rose-600")}>
                           {combinedStats.totalProfitLossPercent >= 0 ? <TrendingUp size={14} /> : <TrendingUp size={14} className="rotate-180" />}
-                          <AnimatedCountUp value={Math.abs(combinedStats.totalProfitLossPercent)} suffix="% All Time" />
+                          <AnimatedCountUp value={Math.abs(combinedStats.totalProfitLossPercent)} suffix="% on holdings" />
                         </div>
                       </SummaryCardButton>
 
@@ -7166,10 +7192,10 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                   <div className="px-4 py-2 border-b border-zinc-100 mb-1">
                     <span className="text-xs font-bold text-zinc-400 uppercase tracking-widest">Add Widget</span>
                   </div>
-                  {ALL_WIDGETS.filter(w => !widgetOrder.includes(w.id)).length === 0 ? (
+                  {ALL_WIDGETS.filter(w => !widgetOrder.includes(w.id) && !(activeTab === 'crypto' && CRYPTO_HIDDEN_WIDGETS.has(w.id))).length === 0 ? (
                     <div className="px-4 py-2 text-sm text-zinc-500">All widgets added</div>
                   ) : (
-                    ALL_WIDGETS.filter(w => !widgetOrder.includes(w.id)).map(w => (
+                    ALL_WIDGETS.filter(w => !widgetOrder.includes(w.id) && !(activeTab === 'crypto' && CRYPTO_HIDDEN_WIDGETS.has(w.id))).map(w => (
                       <button
                         key={w.id}
                         onClick={() => {
@@ -7233,7 +7259,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
           activeCurrency={activeCurrency}
           riskProfile={tabSettings[activeTab]?.riskProfile}
           targetReturn={tabSettings[activeTab]?.targetReturn}
-          fearGreed={fearGreedData}
+          fearGreed={activeTab === 'crypto' ? null : fearGreedData}
           holdings={sortedHoldings}
           metadata={metadata}
         />
@@ -7244,11 +7270,11 @@ Use professional Markdown formatting with clear headings and bullet points.`;
           onDragEnd={handleDragEnd}
         >
           <SortableContext
-            items={widgetOrder}
+            items={tabWidgets}
             strategy={rectSortingStrategy}
           >
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-              {widgetOrder.map((widgetId) => {
+              {tabWidgets.map((widgetId) => {
                 if (widgetId === 'performance') {
                   return (
                     <SortableWidget key="performance" id="performance" className={cn("p-8 min-h-[400px] flex flex-col", getWidgetClass('performance'))} onDoubleClick={() => toggleWidgetSize('performance')}>
@@ -7900,11 +7926,11 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                             }}
                           >
                             <option value="none">No Grouping</option>
-                            <option value="theme">Group by Investing Theme (AI, Crypto, Defense, Clean Energy, etc.)</option>
-                            <option value="aiExposure">Group by AI Build-out Exposure (Chips, Hyperscalers, Software, None)</option>
+                            {activeTab !== 'crypto' && <option value="theme">Group by Investing Theme (AI, Crypto, Defense, Clean Energy, etc.)</option>}
+                            {activeTab !== 'crypto' && <option value="aiExposure">Group by AI Build-out Exposure (Chips, Hyperscalers, Software, None)</option>}
                             <option value="assetType">Group by Asset Type (Stocks vs Cash)</option>
-                            <option value="sector">Group by Business Area (Sector)</option>
-                            <option value="industry">Group by Specific Industry (e.g., Semiconductors)</option>
+                            {activeTab !== 'crypto' && <option value="sector">Group by Business Area (Sector)</option>}
+                            {activeTab !== 'crypto' && <option value="industry">Group by Specific Industry (e.g., Semiconductors)</option>}
                             <option value="marketCap">Group by Market Cap</option>
                           </select>
                           <div className="relative" ref={columnsMenuRef}>
@@ -7931,7 +7957,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
                                   </span>
                                 </label>
                                 <div className="max-h-72 overflow-y-auto">
-                                  {columnOrder.filter(c => c !== 'ticker').map(colId => {
+                                  {columnOrder.filter(c => c !== 'ticker' && !(activeTab === 'crypto' && CRYPTO_HIDDEN_COLUMNS.has(c))).map(colId => {
                                     const col = COLUMNS.find(c => c.id === colId);
                                     if (!col) return null;
                                     const userHidden = hiddenColumns.includes(colId);
