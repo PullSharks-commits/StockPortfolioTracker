@@ -53,7 +53,8 @@ const BASE_BENCHMARKS: Record<string, string> = {
   '^GSPC': 'S&P 500',
   '^RUT': 'Russell 2000',
   '^IXIC': 'Nasdaq',
-  '^DJI': 'Dow Jones'
+  '^DJI': 'Dow Jones',
+  'QQQ': 'QQQ'
 };
 // Combined view: also each tab's money in its own market (Global and the bot in the
 // S&P 500, Australia in the ASX 200).
@@ -88,6 +89,7 @@ const COLORS: Record<string, string> = {
   '^RUT': '#f59e0b', // Amber 500
   '^IXIC': '#06b6d4', // Cyan 500
   '^DJI': '#ef4444', // Red 500
+  'QQQ': '#ec4899', // Pink 500
   'BTC-USD': '#f7931a', // Bitcoin orange
   'ETH-USD': '#627eea', // Ethereum blue
   [BLEND]: '#a855f7', // Purple 500
