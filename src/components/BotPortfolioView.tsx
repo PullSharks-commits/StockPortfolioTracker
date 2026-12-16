@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { ChevronDown, Loader2, RefreshCw, Settings, TrendingUp, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { authedFetch } from '../backend';
-import { benchmarkName } from '../lib/benchmarkName';
+import { benchmarkName, formatLevel } from '../lib/benchmarkName';
 import { getBotConfig, saveBotConfig } from '../botPortfolio';
 import type { BotConfig, BotStatus, ClosedTrade } from '../botPortfolio';
 
@@ -395,8 +395,7 @@ function JobStatusStrip({ jobs, todaySignal }: { jobs: BotStatus['jobs']; todayS
 interface Props {
   status: BotStatus | null;
   livePrices: Record<string, { price?: number; previousClose?: number } | undefined>;
-  benchmarkTicker: string;
-  benchmarkDayChangePercent: number | null;
+  benchmarkMoves: { ticker: string; level?: number; change: number }[];
   onRefresh: () => void;
   isRefreshing: boolean;
   onRunHousekeeping: () => void;
@@ -806,7 +805,7 @@ function VsIndexPanel({ unrealized, refreshKey, onClose }: { unrealized: number;
   );
 }
 
-export function BotPortfolioView({ status, livePrices, benchmarkTicker, benchmarkDayChangePercent, onRefresh, isRefreshing, onRunHousekeeping, isRunningHousekeeping, onClosePosition }: Props) {
+export function BotPortfolioView({ status, livePrices, benchmarkMoves, onRefresh, isRefreshing, onRunHousekeeping, isRunningHousekeeping, onClosePosition }: Props) {
   const snap = status?.snapshot;
   // Which Realized card's trades are listed below the cards (click again to hide).
   const [tradesWindow, setTradesWindow] = useState<string | null>(null);
@@ -908,11 +907,11 @@ export function BotPortfolioView({ status, livePrices, benchmarkTicker, benchmar
                   {label === 'Unrealized P&L' && cost > 0 && <span className="ml-1 text-sm">({pct((unrealized / cost) * 100)})</span>}
                   {label === 'Remaining Cash' && totals.bot_capital_usd != null && <span className="ml-1 text-sm font-normal text-zinc-400">of {usd(totals.bot_capital_usd)}</span>}
                 </div>
-                {label === 'Position Value' && (todayPct != null || benchmarkDayChangePercent != null) && (
-                  <div className="mt-0.5 text-xs text-zinc-500" title={`Benchmark (${benchmarkTicker}): change since its previous close`}>
-                    {todayPct != null && <>Today <span className={tone(todayPct)}>{pct(todayPct)}</span></>}
-                    {todayPct != null && benchmarkDayChangePercent != null && ' · '}
-                    {benchmarkDayChangePercent != null && <>{benchmarkName(benchmarkTicker)} <span className={tone(benchmarkDayChangePercent)}>{pct(benchmarkDayChangePercent)}</span></>}
+                {label === 'Position Value' && (todayPct != null || benchmarkMoves.length > 0) && (
+                  <div className="mt-0.5 text-xs text-zinc-500" title="Change since the previous close">
+                    {[...(todayPct != null ? [{ ticker: 'Today', level: undefined, change: todayPct }] : []), ...benchmarkMoves].map(({ ticker, level, change }, i) => (
+                      <React.Fragment key={ticker}>{i > 0 && ' · '}{benchmarkName(ticker)} {level != null && <span className="font-mono">{formatLevel(level)} </span>}<span className={tone(change)}>{pct(change)}</span></React.Fragment>
+                    ))}
                   </div>
                 )}
               </>

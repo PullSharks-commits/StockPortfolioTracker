@@ -1,4 +1,4 @@
-import { benchmarkName } from '../lib/benchmarkName';
+import { benchmarkName, formatLevel } from '../lib/benchmarkName';
 import React, { memo, useState, useEffect, useRef, useMemo } from 'react';
 import { TrendingUp, TrendingDown, DollarSign, Briefcase, Zap, ChevronUp, ChevronDown, Activity } from 'lucide-react';
 import { motion, useMotionValue, useTransform, animate } from 'motion/react';
@@ -128,8 +128,7 @@ export const PortfolioSummary = memo(({
   dayChange,
   dayChangePercent,
   totalCost,
-  benchmarkTicker,
-  benchmarkDayChangePercent,
+  benchmarkMoves,
   benchmarkYtdReturn,
   onBenchmarkChange,
   activeCurrency,
@@ -146,8 +145,7 @@ export const PortfolioSummary = memo(({
   dayChange: number;
   dayChangePercent: number;
   totalCost: number;
-  benchmarkTicker: string;
-  benchmarkDayChangePercent: number | null;
+  benchmarkMoves: { ticker: string; level?: number; change: number }[];
   benchmarkYtdReturn?: number;
   onBenchmarkChange: (ticker: string) => void;
   activeCurrency: string;
@@ -509,15 +507,22 @@ export const PortfolioSummary = memo(({
               {isDayProfit ? <TrendingUp size={12} /> : <TrendingUp size={12} className="rotate-180" />}
               <AnimatedCountUp value={Math.abs(dayChangePercent)} suffix="% Today" />
             </div>
-            {benchmarkDayChangePercent != null && (
-              <div className="text-[10px] font-medium text-zinc-500 whitespace-nowrap" title={`Benchmark (${benchmarkTicker}): change since its previous close`}>
-                {benchmarkName(benchmarkTicker)}{' '}
-                <span className={cn("font-semibold", benchmarkDayChangePercent >= 0 ? "text-emerald-600" : "text-rose-600")}>
-                  {benchmarkDayChangePercent >= 0 ? '+' : ''}{benchmarkDayChangePercent.toFixed(2)}%
-                </span>
-              </div>
-            )}
           </div>
+
+          {benchmarkMoves.map(({ ticker, level, change }, i) => (
+            <div key={ticker} className={cn("space-y-0.5", i === 0 && "md:pl-6 md:border-l md:border-zinc-200")} title={`${ticker}: change since its previous close`}>
+              <div className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider whitespace-nowrap">
+                {benchmarkName(ticker)} Today
+              </div>
+              {level != null && <div className="text-lg md:text-xl font-semibold text-zinc-900">{formatLevel(level)}</div>}
+              <div className={cn("text-xs font-semibold", change >= 0 ? "text-emerald-600" : "text-rose-600")}>
+                {change >= 0 ? '+' : ''}{change.toFixed(2)}%
+              </div>
+              <div className="text-[10px] font-medium text-zinc-500 whitespace-nowrap" title="Your day change less the benchmark's, in percentage points">
+                You: {dayChangePercent - change >= 0 ? '+' : ''}{(dayChangePercent - change).toFixed(2)} pts
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

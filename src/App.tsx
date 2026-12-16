@@ -46,6 +46,7 @@ import {
   authedFetch,
   increment
 } from './backend';
+import { dayMove } from './lib/dayMove';
 import { StatCard, AllocationChart, PortfolioSummary, AnimatedCountUp } from './components/DashboardComponents';
 import { PerformanceChart, usePerformanceData, COMBINED_BENCHMARKS, CRYPTO_BENCHMARKS, type PerfHolding } from './components/PerformanceChart';
 import { moneyWeightedReturn } from './lib/performanceSimulation';
@@ -100,6 +101,9 @@ const DEFAULT_TAB_SETTINGS: Record<string, { benchmark: string, riskProfile: str
   crypto: { benchmark: 'BTC-USD', riskProfile: 'aggressive', targetReturn: 15, currency: 'USD' },
   bot: { benchmark: 'SPY', riskProfile: 'aggressive', targetReturn: 10, currency: 'USD' },
 };
+
+// Shown with today's change on the US tabs (Global and the bot).
+const US_BENCHMARKS = ['SPY', 'QQQ'];
 
 // Sections and columns that only make sense for companies (earnings, dividends,
 // sectors, fundamentals, the S&P-relative Fear & Greed), hidden on the Crypto tab.
@@ -3502,7 +3506,8 @@ export default function App() {
       tabSettings['global']?.benchmark || 'SPY',
       tabSettings['australia']?.benchmark || '^AXJO',
       tabSettings['bot']?.benchmark || 'SPY',
-      tabSettings['crypto']?.benchmark || 'BTC-USD'
+      tabSettings['crypto']?.benchmark || 'BTC-USD',
+      ...US_BENCHMARKS
     ];
     const sectorEtfs = [
       'XLK', 'XLV', 'XLF', 'XLY', 'XLI', 'XLC', 'XLP', 'XLE', 'XLRE', 'XLU', 'XLB'
@@ -4027,7 +4032,8 @@ export default function App() {
       tabSettings['global']?.benchmark || 'SPY',
       tabSettings['australia']?.benchmark || '^AXJO',
       tabSettings['bot']?.benchmark || 'SPY',
-      tabSettings['crypto']?.benchmark || 'BTC-USD'
+      tabSettings['crypto']?.benchmark || 'BTC-USD',
+      ...US_BENCHMARKS
     ];
     // Every tab's holdings (the combined cards use them all), plus the exchange rates that
     // convert them into each tab's and the combined totals. The server replaces this
@@ -5569,11 +5575,12 @@ Use professional Markdown formatting with clear headings and bullet points.`;
     // Benchmark stats
     const benchmarkQuote = quotes[benchmarkTicker] as any;
     // Latest price (pre/after-hours included) against the previous close, like the
-    // holdings' own day change; null until there is a quote.
-    const benchmarkDayChangePercent: number | null = benchmarkQuote?.price != null && benchmarkQuote.previousClose > 0
-      ? (benchmarkQuote.price / benchmarkQuote.previousClose - 1) * 100
-      : benchmarkQuote?.changePercent ?? null;
-    
+    // holdings' own day change; a benchmark without a quote is left out. The US tabs
+    // always show SPY and QQQ as well as their own benchmark.
+    const benchmarkMoves = Array.from(new Set([benchmarkTicker, ...(activeTab === 'global' || activeTab === 'bot' ? US_BENCHMARKS : [])]))
+      .map(ticker => ({ ticker, level: (quotes[ticker] as any)?.price as number | undefined, change: dayMove(quotes[ticker]) }))
+      .filter((b): b is { ticker: string; level: number | undefined; change: number } => b.change != null);
+
     const benchmarkYtdReturn = benchmarkQuote?.ytdReturn;
 
     return {
@@ -5584,11 +5591,11 @@ Use professional Markdown formatting with clear headings and bullet points.`;
       totalProfitLossPercent,
       totalDayChange,
       totalDayChangePercent,
-      benchmarkDayChangePercent,
+      benchmarkMoves,
       benchmarkYtdReturn,
       benchmarkTicker
     };
-  }, [holdings, quotes, benchmarkTicker, allTransactions, transactionsByHolding, sortedTransactionsByHolding]);
+  }, [holdings, quotes, benchmarkTicker, activeTab, allTransactions, transactionsByHolding, sortedTransactionsByHolding]);
 
   // Per-holding breakdown behind the combined summary cards; the cards are its sums
   // and each card's detail panel lists its rows (src/lib/combinedBreakdown.ts).
@@ -7222,8 +7229,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
           <BotPortfolioView
             status={botStatus}
             livePrices={quotes}
-            benchmarkTicker={benchmarkTicker}
-            benchmarkDayChangePercent={portfolioStats.benchmarkDayChangePercent}
+            benchmarkMoves={portfolioStats.benchmarkMoves}
             onRefresh={handleRefreshBot}
             isRefreshing={isRefreshingBot}
             onRunHousekeeping={handleRunBotHousekeeping}
@@ -7239,8 +7245,7 @@ Use professional Markdown formatting with clear headings and bullet points.`;
           dayChange={portfolioStats.totalDayChange}
           dayChangePercent={portfolioStats.totalDayChangePercent}
           totalCost={portfolioStats.totalCost}
-          benchmarkTicker={benchmarkTicker}
-          benchmarkDayChangePercent={portfolioStats.benchmarkDayChangePercent}
+          benchmarkMoves={portfolioStats.benchmarkMoves}
           benchmarkYtdReturn={portfolioStats.benchmarkYtdReturn}
           periodStats={tabPeriodStats}
           onBenchmarkChange={(ticker) => {

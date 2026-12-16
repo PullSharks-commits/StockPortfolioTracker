@@ -12,3 +12,7 @@ const NAMES: Record<string, string> = {
 
 // A readable name for a tab's benchmark symbol; tickers like SPY stay as they are.
 export const benchmarkName = (ticker: string) => NAMES[ticker] ?? ticker;
+
+// An index or ETF's current level, in its own units (no currency sign).
+export const formatLevel = (level: number) =>
+  level.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });

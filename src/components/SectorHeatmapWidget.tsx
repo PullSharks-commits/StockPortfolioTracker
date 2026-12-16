@@ -1,3 +1,4 @@
+import { dayMove } from '../lib/dayMove';
 import React, { useState, useMemo } from 'react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -166,11 +167,7 @@ export default function SectorHeatmapWidget({
       let currentPrice = 0;
       
       if (q) {
-        if (q.changePercent != null) {
-          dayChangePercent = q.changePercent;
-        } else if (q.previousClose > 0) {
-          dayChangePercent = ((q.price - q.previousClose) / q.previousClose) * 100;
-        }
+        dayChangePercent = dayMove(q) ?? 0;
         currentPrice = q.price || 0;
       }
 
@@ -388,9 +385,7 @@ export default function SectorHeatmapWidget({
 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {selectedSectorHoldings.map((h: any) => {
-                  const hDayPct = quotes[h.ticker]?.changePercent != null 
-                    ? quotes[h.ticker].changePercent 
-                    : h.dayChangePercent;
+                  const hDayPct = dayMove(quotes[h.ticker]) ?? h.dayChangePercent;
 
                   return (
                     <div key={h.key || h.ticker} className="bg-white border border-zinc-200/80 p-3.5 rounded-xl hover:border-zinc-300 transition-all shadow-xs flex justify-between items-center">

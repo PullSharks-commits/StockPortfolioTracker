@@ -15,6 +15,7 @@
 // its average cost and marked price_source "cost".
 
 import { quotesWithOvernight } from './server-overnight';
+import { dayChangeBase } from './server-day-change';
 import type { Express, Request, Response } from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
@@ -141,7 +142,7 @@ export function registerPortfolioApiRoutes(app: Express, deps: {
         // Without a market price, value at cost (in the trading currency).
         const costInCcy = costCcy === ccy ? r.avgCost : (toUsd[costCcy] && toUsd[ccy] ? r.avgCost * toUsd[costCcy] / toUsd[ccy] : r.avgCost);
         const price = live ?? costInCcy;
-        const prev = r.ticker === 'CASH' ? 1 : (quote?.regularMarketPreviousClose ?? null);
+        const prev = r.ticker === 'CASH' ? 1 : (dayChangeBase(quote) ?? null);
         const value = r.shares * price;
         const costBasis = r.shares * r.avgCost; // in costCcy
         const valueUsd = usd(value, ccy);

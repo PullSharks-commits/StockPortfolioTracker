@@ -14,6 +14,7 @@ const yahooFinance = new YahooFinance({ validation: { logOptionsErrors: false } 
 import finnhubModule from 'finnhub';
 import { isMarketOpen } from './server-market-clock';
 import { quotesWithOvernight } from './server-overnight';
+import { dayChangeBase } from './server-day-change';
 const finnhub: any = (finnhubModule as any)?.default || finnhubModule;
 import fs from 'fs';
 import path from 'path';
@@ -1410,7 +1411,7 @@ async function startServer() {
         if (!quote || !quote.symbol) return;
         quote = { ...quote, symbol: asked(quote.symbol) };
         let price = quote.regularMarketPrice;
-        let previousClose = quote.regularMarketPreviousClose;
+        const previousClose = dayChangeBase(quote);
         let marketState = quote.marketState || 'REGULAR';
         
         if (quote.marketState === 'OVERNIGHT' && quote.overnightMarketPrice) {
@@ -2264,7 +2265,7 @@ async function startServer() {
           .filter(quote => quote && quote.symbol)
           .map((quote: any) => {
             let price = quote.regularMarketPrice;
-            let previousClose = quote.regularMarketPreviousClose;
+            const previousClose = dayChangeBase(quote);
             
             if (quote.marketState === 'OVERNIGHT' && quote.overnightMarketPrice) {
               price = quote.overnightMarketPrice;
