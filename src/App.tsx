@@ -5568,11 +5568,11 @@ Use professional Markdown formatting with clear headings and bullet points.`;
 
     // Benchmark stats
     const benchmarkQuote = quotes[benchmarkTicker] as any;
-    const benchmarkDayChangePercent = benchmarkQuote?.changePercent != null 
-      ? benchmarkQuote.changePercent 
-      : (benchmarkQuote && benchmarkQuote.previousClose > 0 
-          ? ((benchmarkQuote.price - benchmarkQuote.previousClose) / benchmarkQuote.previousClose) * 100 
-          : 0);
+    // Latest price (pre/after-hours included) against the previous close, like the
+    // holdings' own day change; null until there is a quote.
+    const benchmarkDayChangePercent: number | null = benchmarkQuote?.price != null && benchmarkQuote.previousClose > 0
+      ? (benchmarkQuote.price / benchmarkQuote.previousClose - 1) * 100
+      : benchmarkQuote?.changePercent ?? null;
     
     const benchmarkYtdReturn = benchmarkQuote?.ytdReturn;
 
@@ -7222,6 +7222,8 @@ Use professional Markdown formatting with clear headings and bullet points.`;
           <BotPortfolioView
             status={botStatus}
             livePrices={quotes}
+            benchmarkTicker={benchmarkTicker}
+            benchmarkDayChangePercent={portfolioStats.benchmarkDayChangePercent}
             onRefresh={handleRefreshBot}
             isRefreshing={isRefreshingBot}
             onRunHousekeeping={handleRunBotHousekeeping}

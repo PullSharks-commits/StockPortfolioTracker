@@ -1,3 +1,4 @@
+import { benchmarkName } from '../lib/benchmarkName';
 import React, { memo, useState, useEffect, useRef, useMemo } from 'react';
 import { TrendingUp, TrendingDown, DollarSign, Briefcase, Zap, ChevronUp, ChevronDown, Activity } from 'lucide-react';
 import { motion, useMotionValue, useTransform, animate } from 'motion/react';
@@ -146,7 +147,7 @@ export const PortfolioSummary = memo(({
   dayChangePercent: number;
   totalCost: number;
   benchmarkTicker: string;
-  benchmarkDayChangePercent: number;
+  benchmarkDayChangePercent: number | null;
   benchmarkYtdReturn?: number;
   onBenchmarkChange: (ticker: string) => void;
   activeCurrency: string;
@@ -508,6 +509,14 @@ export const PortfolioSummary = memo(({
               {isDayProfit ? <TrendingUp size={12} /> : <TrendingUp size={12} className="rotate-180" />}
               <AnimatedCountUp value={Math.abs(dayChangePercent)} suffix="% Today" />
             </div>
+            {benchmarkDayChangePercent != null && (
+              <div className="text-[10px] font-medium text-zinc-500 whitespace-nowrap" title={`Benchmark (${benchmarkTicker}): change since its previous close`}>
+                {benchmarkName(benchmarkTicker)}{' '}
+                <span className={cn("font-semibold", benchmarkDayChangePercent >= 0 ? "text-emerald-600" : "text-rose-600")}>
+                  {benchmarkDayChangePercent >= 0 ? '+' : ''}{benchmarkDayChangePercent.toFixed(2)}%
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
