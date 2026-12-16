@@ -1,13 +1,14 @@
 // Detail panels for the combined summary cards, across all portfolio tabs: holdings
-// by value, total and unrealized return by holding, each sale behind Realized Return, today's movers, and
-// what makes up Total Gain 6M / YTD / 1Y. Rows come from the same breakdown the cards
+// by value, total and unrealized return by holding, each sale behind Realized Return,
+// today's movers, and what makes up Total Gain 6M / YTD / 1Y. An asset held in several
+// tabs is one row (sales stay separate). Rows come from the same breakdown the cards
 // sum (src/lib/combinedBreakdown.ts), so each panel adds up to its card.
 
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { formatCurrency } from '../lib/currency';
-import { inRealizedWindow, realizedByWindow, type CombinedBreakdown, type HoldingBreakdown, type PeriodKey, type RealizedWindow } from '../lib/combinedBreakdown';
+import { consolidateHoldings, inRealizedWindow, realizedByWindow, type CombinedBreakdown, type ConsolidatedHolding, type HoldingBreakdown, type PeriodKey, type RealizedWindow } from '../lib/combinedBreakdown';
 
 export type CombinedDetailKey = 'value' | 'total' | 'return' | 'realized' | 'day' | PeriodKey;
 
@@ -67,20 +68,31 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
   const { rows, sales, totals, periodStats } = breakdown;
   const [realizedWindow, setRealizedWindow] = useState<RealizedWindow>('all');
   const tabCell = (r: { tab: string }): React.ReactNode => <span className="text-xs text-zinc-500">{TAB_LABEL[r.tab] ?? r.tab}</span>;
-  const assetCell = (r: HoldingBreakdown) => (r.isCash ? `Cash` : r.ticker);
-  const nonCash = rows.filter(r => !r.isCash && Math.abs(r.shares) > 0);
+  // The tabs behind a merged row that contribute to this panel's figure, with each
+  // tab's amount on hover.
+  const tabsCell = (r: ConsolidatedHolding, amount: (p: HoldingBreakdown) => number, sign = true, share = false): React.ReactNode => {
+    const used = r.parts.filter(p => Math.abs(amount(p)) > 0.005);
+    const parts = used.length ? used : r.parts;
+    return (
+      <span className="text-xs text-zinc-500" title={parts.map(p => `${TAB_LABEL[p.tab] ?? p.tab}: ${money(amount(p), sign)}`).join('\n')}>
+        {parts.map(p => `${TAB_LABEL[p.tab] ?? p.tab}${share && parts.length > 1 ? ` ${((amount(p) / amount(r)) * 100).toFixed(0)}%` : ''}`).join(' · ')}
+      </span>
+    );
+  };
+  const merged = consolidateHoldings(rows);
+  const nonCash = merged.filter(r => !r.isCash && Math.abs(r.shares) > 0);
 
   let title = '', summary: React.ReactNode = null, body: React.ReactNode = null;
 
   if (detail === 'value') {
-    const list = rows.filter(r => Math.abs(r.value) > 0.005).sort((a, b) => b.value - a.value);
+    const list = merged.filter(r => Math.abs(r.value) > 0.005).sort((a, b) => b.value - a.value);
     const max = Math.max(0, ...list.map(r => r.value));
-    const byTab = Object.entries(list.reduce<Record<string, number>>((acc, r) => { acc[r.tab] = (acc[r.tab] ?? 0) + r.value; return acc; }, {}));
+    const byTab = Object.entries(rows.reduce<Record<string, number>>((acc, r) => { acc[r.tab] = (acc[r.tab] ?? 0) + r.value; return acc; }, {}));
     title = 'Holdings by value';
-    summary = <>{money(totals.totalValue)} across {list.length} holdings · {byTab.map(([t, v]) => `${TAB_LABEL[t] ?? t} ${money(v)} (${((v / totals.totalValue) * 100).toFixed(0)}%)`).join(' · ')}</>;
+    summary = <>{money(totals.totalValue)} across {list.filter(r => !r.isCash).length} holdings{list.some(r => r.isCash) ? ' and cash' : ''} · {byTab.map(([t, v]) => `${TAB_LABEL[t] ?? t} ${money(v)} (${((v / totals.totalValue) * 100).toFixed(0)}%)`).join(' · ')}</>;
     body = <Table rows={list} rowKey={r => r.id} columns={[
-      { label: 'Asset', cell: assetCell },
-      { label: 'Tab', cell: r => tabCell(r), secondary: true },
+      { label: 'Asset', cell: r => (r.isCash ? 'Cash' : r.ticker) },
+      { label: 'Held in', cell: r => tabsCell(r, p => p.value, false, true), secondary: true },
       { label: 'Shares', align: 'right', cell: r => (r.isCash ? '—' : r.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })), className: 'font-mono', secondary: true },
       { label: 'Price', align: 'right', cell: r => money(r.price), className: 'font-mono', secondary: true },
       { label: 'Value', align: 'right', cell: r => money(r.value), className: 'font-mono font-semibold' },
@@ -88,7 +100,7 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
       { label: '', cell: r => <Bar v={r.value} max={max} share />, wide: true, secondary: true },
     ]} />;
   } else if (detail === 'total') {
-    const list = rows.filter(r => !r.isCash)
+    const list = merged.filter(r => !r.isCash)
       .map(r => ({ ...r, unrealized: r.value - r.cost, total: r.value - r.cost + r.realized }))
       .filter(r => Math.abs(r.shares) > 0 || Math.abs(r.realized) > 0.005)
       .sort((a, b) => b.total - a.total);
@@ -98,7 +110,7 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
     summary = <>Gain on what you hold <span className={tone(totals.totalProfitLoss)}>{money(totals.totalProfitLoss, true)}</span> + profit on what you've sold <span className={tone(periodStats.allTimeRealized)}>{money(periodStats.allTimeRealized, true)}</span> = <span className={tone(total)}>{money(total, true)}</span> · excludes dividends, fees and tax</>;
     body = <Table rows={list} rowKey={r => r.id} columns={[
       { label: 'Asset', cell: r => r.ticker },
-      { label: 'Tab', cell: r => tabCell(r), secondary: true },
+      { label: 'Tabs', cell: r => tabsCell(r, p => p.value - p.cost + p.realized), secondary: true },
       { label: 'Unrealized', align: 'right', cell: r => <span className={clsx('font-mono', tone(r.unrealized))}>{money(r.unrealized, true)}</span>, secondary: true },
       { label: 'Realized', align: 'right', cell: r => <span className={clsx('font-mono', tone(r.realized))}>{money(r.realized, true)}</span>, secondary: true },
       { label: 'Total', align: 'right', cell: r => <span className={clsx('font-mono font-semibold', tone(r.total))}>{money(r.total, true)}</span> },
@@ -112,7 +124,7 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
     summary = <>Current value minus what you paid for the shares you hold: <span className={tone(totals.totalProfitLoss)}>{money(totals.totalProfitLoss, true)} ({pct(totals.totalProfitLossPercent)})</span> on {money(totals.totalCost)} · {up} up, {down} down</>;
     body = <Table rows={list} rowKey={r => r.id} columns={[
       { label: 'Asset', cell: r => r.ticker },
-      { label: 'Tab', cell: r => tabCell(r), secondary: true },
+      { label: 'Tabs', cell: r => tabsCell(r, p => p.value - p.cost), secondary: true },
       { label: 'Cost', align: 'right', cell: r => money(r.cost), className: 'font-mono text-zinc-500', secondary: true },
       { label: 'Value', align: 'right', cell: r => money(r.value), className: 'font-mono', secondary: true },
       { label: 'Return', align: 'right', cell: r => <span className={clsx('font-mono font-semibold', tone(r.pl))}>{money(r.pl, true)}</span> },
@@ -160,7 +172,7 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
     summary = <><span className={tone(totals.totalDayChange)}>{money(totals.totalDayChange, true)} ({pct(totals.totalDayChangePercent)})</span> today · {up} up, {down} down{nonCash.length > list.length ? ` · ${nonCash.length - list.length} unchanged` : ''}</>;
     body = list.length === 0 ? <p className="px-4 py-8 text-center text-sm text-zinc-500">Nothing has moved yet today.</p> : <Table rows={list} rowKey={r => r.id} columns={[
       { label: 'Asset', cell: r => r.ticker },
-      { label: 'Tab', cell: r => tabCell(r), secondary: true },
+      { label: 'Tabs', cell: r => tabsCell(r, p => p.dayChange), secondary: true },
       { label: 'Price', align: 'right', cell: r => money(r.price), className: 'font-mono', secondary: true },
       { label: 'Change', align: 'right', cell: r => <span className={clsx('font-mono font-semibold', tone(r.dayChange))}>{money(r.dayChange, true)}</span> },
       { label: '%', align: 'right', cell: r => { const prev = r.value - r.dayChange; return <span className={tone(r.dayChange)}>{pct(prev > 0 ? (r.dayChange / prev) * 100 : null)}</span>; } },
@@ -169,14 +181,14 @@ export function CombinedDetails({ detail, breakdown, currency, onClose }: {
   } else {
     const k = detail;
     const p = periodStats[k];
-    const list = rows.filter(r => !r.isCash).map(r => ({ ...r, part: r.periods[k], total: r.periods[k].realized + r.periods[k].unrealized }))
+    const list = merged.filter(r => !r.isCash).map(r => ({ ...r, part: r.periods[k], total: r.periods[k].realized + r.periods[k].unrealized }))
       .filter(r => Math.abs(r.total) > 0.005 || r.part.costBasis > 0.005).sort((a, b) => b.total - a.total);
     const max = Math.max(0, ...list.map(r => Math.abs(r.total)));
     title = `Total gain · ${PERIOD_LABEL[k]}`;
     summary = <><span className={tone(p.total)}>{money(p.total, true)} ({pct(p.percent)})</span> = realized <span className={tone(p.realized)}>{money(p.realized, true)}</span> from sales in the period + unrealized <span className={tone(p.unrealized)}>{money(p.unrealized, true)}</span> on shares bought in the period</>;
     body = list.length === 0 ? <p className="px-4 py-8 text-center text-sm text-zinc-500">No buys or sales in this period.</p> : <Table rows={list} rowKey={r => r.id} columns={[
       { label: 'Asset', cell: r => r.ticker },
-      { label: 'Tab', cell: r => tabCell(r), secondary: true },
+      { label: 'Tabs', cell: r => tabsCell(r, p => p.periods[k].realized + p.periods[k].unrealized), secondary: true },
       { label: 'Realized', align: 'right', secondary: true, cell: r => <span className={clsx('font-mono', tone(r.part.realized))}>{Math.abs(r.part.realized) > 0.005 ? money(r.part.realized, true) : '—'}</span> },
       { label: 'Unrealized', align: 'right', secondary: true, cell: r => <span className={clsx('font-mono', tone(r.part.unrealized))}>{Math.abs(r.part.unrealized) > 0.005 ? money(r.part.unrealized, true) : '—'}</span> },
       { label: 'Total', align: 'right', cell: r => <span className={clsx('font-mono font-semibold', tone(r.total))}>{money(r.total, true)}</span> },

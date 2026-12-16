@@ -190,6 +190,38 @@ export function computeCombinedBreakdown(args: {
   };
 }
 
+// One row per asset, adding up every tab (and cash balance) it is or was held in;
+// `parts` is each tab's share of it. The rows still sum to the cards.
+export interface ConsolidatedHolding extends HoldingBreakdown { parts: HoldingBreakdown[] }
+
+const addHolding = (a: HoldingBreakdown, b: HoldingBreakdown): HoldingBreakdown => {
+  const part = (k: PeriodKey): PeriodPart => ({
+    realized: a.periods[k].realized + b.periods[k].realized,
+    unrealized: a.periods[k].unrealized + b.periods[k].unrealized,
+    costBasis: a.periods[k].costBasis + b.periods[k].costBasis,
+  });
+  return {
+    ...a, price: a.price ?? b.price,
+    shares: a.shares + b.shares, value: a.value + b.value, cost: a.cost + b.cost,
+    dayChange: a.dayChange + b.dayChange, realized: a.realized + b.realized,
+    periods: { sixMonths: part('sixMonths'), ytd: part('ytd'), oneYear: part('oneYear') },
+  };
+};
+
+export function consolidateHoldings(rows: HoldingBreakdown[]): ConsolidatedHolding[] {
+  const byTicker = new Map<string, Map<string, HoldingBreakdown>>(); // ticker -> tab -> row
+  for (const r of rows) {
+    const tabs = byTicker.get(r.ticker) ?? new Map<string, HoldingBreakdown>();
+    byTicker.set(r.ticker, tabs);
+    const had = tabs.get(r.tab);
+    tabs.set(r.tab, had ? addHolding(had, r) : r);
+  }
+  return [...byTicker].map(([ticker, tabs]) => {
+    const parts = [...tabs.values()].sort((a, b) => b.value - a.value);
+    return { ...parts.reduce(addHolding), id: ticker, parts };
+  });
+}
+
 // Realized gains from sales in each window (YTD, last 12 months, all time), with the
 // return on what the sold shares cost. Same sales as the Realized Return panel lists.
 export type RealizedWindow = 'ytd' | 'oneYear' | 'all';
