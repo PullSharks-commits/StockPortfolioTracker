@@ -14,8 +14,9 @@
 //   .truthifi-oauth.json next to this file (gitignored, mode 600).
 //
 // The trading bot's positions also sit in the Webull account but belong on the
-// Trading Bot tab, so a Webull sync subtracts them (from the bot dashboard) and
-// leaves Webull's cash alone: that cash is the bot's sleeve.
+// Trading Bot tab, so a Webull sync subtracts them, and the bot's unspent cash, using
+// the bot dashboard's figures. Webull also gives its order history, so its buys and
+// sells are recorded as the real trades (price and time) where they explain a change.
 //
 // Owner only, like the Trading Bot tab.
 
@@ -33,8 +34,8 @@ import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { authedUser, requireOwner, requireUser } from './server-auth';
 import {
-  SYNC_BROKERS, avgAfterBuy, brokersKey, computeChanges,
-  type BrokerSnapshot, type SyncBroker, type SyncChange, type SyncHolding,
+  SYNC_BROKERS, attachFills, avgAfterBuy, avgAfterFills, brokersKey, computeChanges,
+  type BrokerFill, type BrokerSnapshot, type RecordedTx, type SyncBroker, type SyncChange, type SyncHolding,
 } from './src/lib/brokerSync';
 
 const TRUTHIFI_MCP_URL = process.env.TRUTHIFI_MCP_URL || 'https://api.truthifi.com/mcp';
@@ -216,12 +217,16 @@ async function fetchWebull(): Promise<BrokerSnapshot> {
   const botUrl = (process.env.BOT_DASHBOARD_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
   // The bot's positions first: without them a sync would pull the bot's trades
   // into the Global tab.
-  let bot: { symbol: string; qty: number }[];
+  let bot: { symbol: string; qty: number }[], botCash: number | null, pending: boolean;
   try {
     const r = await fetch(`${botUrl}/api/positions`, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     // Unfilled entry orders hold no Webull shares, so there's nothing to subtract for them.
-    bot = ((await r.json()).positions ?? []).filter((p: any) => !p.pending_confirmation).map((p: any) => ({ symbol: String(p.symbol).toUpperCase(), qty: Number(p.qty) || 0 }));
+    const body: any = await r.json();
+    const rows: any[] = body.positions ?? [];
+    pending = rows.some(p => p.pending_confirmation);
+    botCash = typeof body.totals?.remaining_cash === 'number' ? body.totals.remaining_cash : null;
+    bot = rows.filter((p: any) => !p.pending_confirmation).map((p: any) => ({ symbol: String(p.symbol).toUpperCase(), qty: Number(p.qty) || 0 }));
   } catch (err: any) {
     throw new HttpError(502, `Can't tell which Webull positions are the trading bot's: its dashboard at ${botUrl} didn't answer (${err?.message ?? err}).`);
   }
@@ -234,8 +239,19 @@ async function fetchWebull(): Promise<BrokerSnapshot> {
   });
   const notes = (out.skipped ?? []).map((s: any) => `Skipped ${s.ticker} (${s.reason}).`);
   if (bot.length) notes.unshift(`Left out the trading bot's positions (${bot.map(b => `${b.symbol} ${b.qty}`).join(', ')}); they're on the Trading Bot tab.`);
-  notes.push(`Webull's cash ($${Number(out.cash_usd ?? 0).toFixed(2)}) belongs to the trading bot, so it isn't synced here.`);
-  return { broker: 'Webull', asOf: out.as_of ?? null, cashUsd: null, positions, notes };
+  // Global's cash is what's left after the bot's. While a bot order is unconfirmed its
+  // cash could be on either side of the trade, so leave cash out until it settles.
+  let cashUsd: number | null = null;
+  if (out.cash_usd != null && botCash != null && !pending) {
+    cashUsd = Math.max(0, Math.round((out.cash_usd - botCash) * 100) / 100);
+    notes.push(`Webull holds $${Number(out.cash_usd).toFixed(2)} in cash; $${botCash.toFixed(2)} of it is the trading bot's and is left out.`);
+  } else {
+    notes.push(`Cash isn't synced this time: ${pending ? 'the trading bot has an order waiting to fill' : "couldn't tell how much of it is the trading bot's"}.`);
+  }
+  const fills: BrokerFill[] = (out.fills ?? []).filter((f: any) => !f.bot)
+    .map((f: any) => ({ ticker: String(f.ticker), type: f.side, shares: Number(f.qty), price: Number(f.price), date: String(f.time) }));
+  if (out.fills == null) notes.push("Couldn't read Webull's order history, so the prices below are estimates.");
+  return { broker: 'Webull', asOf: out.as_of ?? null, cashUsd, positions, fills, notes };
 }
 
 // --- Routes ---------------------------------------------------------------------
@@ -286,12 +302,20 @@ export function registerBrokerSyncRoutes(app: Express) {
     try {
       const snap = broker === 'Schwab' ? await fetchSchwab() : broker === 'IBKR' ? await fetchIbkr() : await fetchWebull();
       const userId = authedUser(req).id;
-      const changes = computeChanges(await loadGlobal(pool, userId), snap);
+      let changes = computeChanges(await loadGlobal(pool, userId), snap);
+      if (snap.fills?.length && changes.length) {
+        const { rows } = await pool.query(
+          `SELECT holding_id, type, shares, price, date FROM transactions WHERE user_id = $1 AND holding_id = ANY($2) AND date > now() - interval '100 days'`,
+          [userId, changes.map(c => c.holdingId).filter(Boolean)],
+        );
+        const recorded: RecordedTx[] = rows.map(r => ({ holdingId: r.holding_id, type: r.type, shares: Number(r.shares), price: Number(r.price), date: new Date(r.date).toISOString() }));
+        changes = attachFills(changes, snap.fills, recorded);
+      }
       // A position the broker no longer reports (sold out) comes with no broker
       // price, and the diff falls back to the app's average cost, which would
       // record the sale at break-even. Price those at the market instead; the
       // owner can still type the actual fill before applying.
-      const unpriced = changes.filter(c => c.kind === 'sell' && c.priceSource.startsWith('app avg cost'));
+      const unpriced = changes.filter(c => c.kind === 'sell' && !c.fills && c.priceSource.startsWith('app avg cost'));
       if (unpriced.length) {
         try {
           const quotes: any = await yahoo.quote(unpriced.map(c => c.ticker), {}, { validateResult: false });
@@ -340,7 +364,7 @@ export function registerBrokerSyncRoutes(app: Express) {
       const c = byKey.get(String(it?.key));
       if (!c) throw new HttpError(400, `Unknown change ${it?.key}`);
       let price = c.txPrice;
-      if (it.price !== undefined && c.kind !== 'cash' && c.kind !== 'split-only') {
+      if (it.price !== undefined && !c.fills && c.kind !== 'cash' && c.kind !== 'split-only') {
         price = Number(it.price);
         if (!Number.isFinite(price) || price <= 0) throw new HttpError(400, `Invalid price for ${c.ticker}`);
       }
@@ -375,11 +399,12 @@ export function registerBrokerSyncRoutes(app: Express) {
           const { rows } = await client.query(
             `INSERT INTO holdings (user_id, ticker, shares, avg_price, avg_price_currency, portfolio_type, sort_order, brokers)
              VALUES ($1, $2, $3, $4, 'USD', 'global', $5, $6) RETURNING id`,
-            [userId, c.ticker, c.sharesAfter, isCash ? 1 : price, nextOrder++, JSON.stringify(c.brokersAfter)],
+            [userId, c.ticker, c.sharesAfter, isCash ? 1 : c.fills ? avgAfterFills(0, 0, c.fills) : price, nextOrder++, JSON.stringify(c.brokersAfter)],
           );
           holdingId = rows[0].id;
         } else {
-          const avg = c.txType === 'buy' && c.kind !== 'cash'
+          const avg = c.fills ? avgAfterFills(c.sharesBefore, c.avgPriceBefore, c.fills)
+            : c.txType === 'buy' && c.kind !== 'cash'
             ? avgAfterBuy(c.sharesBefore, c.avgPriceBefore, c.txShares, price)
             : c.avgPriceBefore;
           await client.query(
@@ -387,10 +412,12 @@ export function registerBrokerSyncRoutes(app: Express) {
             [c.sharesAfter, avg, Object.keys(c.brokersAfter).length ? JSON.stringify(c.brokersAfter) : null, holdingId, userId],
           );
         }
-        if (c.txType && c.txShares > 0) {
+        const trades = c.fills ?? (c.txType && c.txShares > 0
+          ? [{ type: c.txType, shares: c.txShares, price: c.kind === 'cash' ? 1 : price, date: txDate }] : []);
+        for (const t of trades) {
           await client.query(
             `INSERT INTO transactions (user_id, holding_id, type, shares, price, date) VALUES ($1, $2, $3, $4, $5, $6)`,
-            [userId, holdingId, c.txType, c.txShares, c.kind === 'cash' ? 1 : price, txDate],
+            [userId, holdingId, t.type, t.shares, t.price, t.date],
           );
         }
       }

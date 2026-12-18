@@ -20,6 +20,7 @@ interface PreviewResponse {
 
 const fmtQty = (n: number) => (Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 4 }));
 const fmtUsd = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtTime = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const today = () => new Date().toISOString().slice(0, 10);
 
 const KIND_LABEL: Record<SyncChange['kind'], string> = {
@@ -88,7 +89,7 @@ export function BrokerSyncModal({ broker, onClose }: { broker: SyncBroker; onClo
 
   const changes = preview?.changes ?? [];
   const chosen = changes.filter(c => selected.has(c.key));
-  const missingPrice = chosen.some(c => c.txType && c.kind !== 'cash' && !(Number(prices[c.key]) > 0));
+  const missingPrice = chosen.some(c => c.txType && !c.fills && c.kind !== 'cash' && !(Number(prices[c.key]) > 0));
 
   const toggle = (key: string) => setSelected(s => {
     const next = new Set(s);
@@ -104,7 +105,7 @@ export function BrokerSyncModal({ broker, onClose }: { broker: SyncBroker; onClo
       await authedFetch('POST', '/api/broker-sync/apply', {
         previewId: preview.previewId,
         date,
-        items: chosen.map(c => ({ key: c.key, ...(c.txType && c.kind !== 'cash' ? { price: Number(prices[c.key]) } : {}) })),
+        items: chosen.map(c => ({ key: c.key, ...(c.txType && !c.fills && c.kind !== 'cash' ? { price: Number(prices[c.key]) } : {}) })),
       });
       notifyCollectionsChanged('holdings', 'transactions');
       toast.success(`Synced ${chosen.length} change${chosen.length === 1 ? '' : 's'} from ${broker}`);
@@ -224,6 +225,18 @@ export function BrokerSyncModal({ broker, onClose }: { broker: SyncBroker; onClo
                                 <span>Broker split only, no transaction</span>
                               ) : isCash ? (
                                 <span>{c.txType === 'buy' ? 'Deposit' : 'Withdraw'} {fmtUsd(c.txShares)} (adjustment)</span>
+                              ) : c.fills ? (
+                                <div className="space-y-0.5">
+                                  {c.fills.map((f, i) => (
+                                    <div key={i} className="whitespace-nowrap">
+                                      <span className={f.type === 'buy' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
+                                        {f.type === 'buy' ? 'Buy' : 'Sell'} {fmtQty(f.shares)} @ ${f.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+                                      </span>
+                                      <span className="text-zinc-400"> · {fmtTime(f.date)}</span>
+                                    </div>
+                                  ))}
+                                  <div className="text-[11px] text-zinc-400">from {broker}'s order history</div>
+                                </div>
                               ) : (
                                 <div className="flex flex-wrap items-center gap-1">
                                   <span className={c.txType === 'buy' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
@@ -248,7 +261,8 @@ export function BrokerSyncModal({ broker, onClose }: { broker: SyncBroker; onClo
                     </tbody>
                   </table>
                   <p className="mt-3 text-xs text-zinc-500">
-                    Buys and sells here are bookkeeping adjustments so the app's share counts match {broker}; enter the real trade price if you know it (a sell's price sets its realized P&amp;L). They don't move cash: the cash row is synced to the broker's own figure instead.
+                    {changes.some(c => c.fills) && <>Trades from {broker}'s order history are recorded one by one, at their real price and time. </>}
+                    Other buys and sells are bookkeeping adjustments so the app's share counts match {broker}; enter the real trade price if you know it (a sell's price sets its realized P&amp;L). Neither moves cash: the cash row is synced to the broker's own figure instead.
                   </p>
                 </div>
               )}
@@ -259,7 +273,7 @@ export function BrokerSyncModal({ broker, onClose }: { broker: SyncBroker; onClo
         {!loading && preview && changes.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-5 py-3 dark:border-zinc-800">
             <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
-              Transaction date
+              {changes.some(c => c.fills) ? 'Date for cash and adjustments' : 'Transaction date'}
               <input type="date" value={date} max={today()} onChange={e => setDate(e.target.value)} className="rounded-md border border-zinc-200 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-800" />
             </label>
             <div className="flex items-center gap-2">

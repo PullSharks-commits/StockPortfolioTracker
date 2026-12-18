@@ -24,11 +24,21 @@ export interface BrokerPosition {
   lastPrice: number | null;
 }
 
+// One executed order, from the broker's order history.
+export interface BrokerFill {
+  ticker: string;
+  type: 'buy' | 'sell';
+  shares: number;
+  price: number;
+  date: string;             // ISO time of the fill
+}
+
 export interface BrokerSnapshot {
   broker: SyncBroker;
   asOf: string | null;      // when the broker data is from (Truthifi lags a day or two)
   cashUsd: number | null;   // null = don't sync cash for this broker
   positions: BrokerPosition[];
+  fills?: BrokerFill[];     // recent order history, where the broker provides it
   notes: string[];          // shown above the diff (excluded bot positions, skipped options...)
 }
 
@@ -58,6 +68,8 @@ export interface SyncChange {
   txPrice: number | null;   // suggested; the owner can change it before applying
   priceSource: string;
   avgPriceBefore: number;
+  fills?: BrokerFill[];     // the real trades behind the change, oldest first: recorded
+                            // one by one instead of a single txShares @ txPrice
 }
 
 const EPS = 1e-6;
@@ -184,6 +196,57 @@ export function computeChanges(holdings: SyncHolding[], snap: BrokerSnapshot): S
     }
   }
   return changes;
+}
+
+const DAY_MS = 86_400_000;
+export interface RecordedTx { holdingId: string; type: string; shares: number; price: number; date: string }
+
+// Replace estimated buys and sells with the trades that caused them. Per change: drop
+// the fills the app already has, then take the most recent ones that together add up
+// to exactly the difference. If none do (an older trade, a transfer, a split), the
+// change keeps its single estimated transaction.
+export function attachFills(changes: SyncChange[], fills: BrokerFill[], recorded: RecordedTx[]): SyncChange[] {
+  return changes.map(c => {
+    if (!c.txType || c.kind === 'cash') return c;
+    const delta = c.txType === 'buy' ? c.txShares : -c.txShares;
+    // The difference must be this broker's own, not a repair of another broker's entry.
+    if (Math.abs(delta - (c.brokerLeg - c.appLeg)) > EPS) return c;
+
+    const known = recorded.filter(t => t.holdingId === c.holdingId);
+    const unrecorded = fills
+      .filter(f => normTicker(f.ticker) === c.key)
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date)) // newest first
+      .filter(f => {
+        // Hand-entered trades can be a day or so and a fraction of a cent off.
+        const i = known.findIndex(t => t.type === f.type && Math.abs(t.shares - f.shares) < EPS
+          && Math.abs(t.price / f.price - 1) < 0.005 && Math.abs(Date.parse(t.date) - Date.parse(f.date)) < 4 * DAY_MS);
+        if (i >= 0) known.splice(i, 1);
+        return i < 0;
+      });
+
+    let sum = 0;
+    for (let n = 0; n < unrecorded.length; n++) {
+      sum += unrecorded[n].type === 'buy' ? unrecorded[n].shares : -unrecorded[n].shares;
+      if (Math.abs(sum - delta) > EPS) continue;
+      const trades = unrecorded.slice(0, n + 1).reverse();
+      const same = trades.filter(t => t.type === c.txType);
+      const qty = same.reduce((a, t) => a + t.shares, 0);
+      return {
+        ...c, fills: trades, priceSource: 'order history',
+        txPrice: same.reduce((a, t) => a + t.shares * t.price, 0) / qty,
+      };
+    }
+    return c;
+  });
+}
+
+// Average cost after a run of trades: buys blend in, sells leave it unchanged.
+export function avgAfterFills(shares: number, avg: number, fills: BrokerFill[]): number {
+  for (const f of fills) {
+    if (f.type === 'buy') { avg = avgAfterBuy(shares, avg, f.shares, f.price); shares += f.shares; }
+    else shares -= f.shares;
+  }
+  return avg;
 }
 
 // Average cost after a buy, the way the app's own buy form computes it.
